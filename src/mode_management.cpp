@@ -2,8 +2,6 @@
 
 #include <atomic>
 
-// WiFi Logging Integration
-#include "wifi_telemetry.h"
 
 namespace {
 // The sensor task owns the active mode and applies requests from other tasks.
@@ -23,7 +21,6 @@ void update_mode_selection() {
     }
 
     Serial.printf("MODE CHANGED: %d (Reverse steps: %d)\n", current_mode, MODE_SWITCH_STEPS);
-    addLogMessage("Mode switched to: " + String(current_mode) + " (Reverse steps: " + String(MODE_SWITCH_STEPS) + ")");
     indicate_mode_change(current_mode);
   }
 
@@ -41,10 +38,9 @@ void update_mode_selection() {
 }
 
 // =============================================================================
-// EXTERNAL MODE CHANGE INTERFACE (for WiFi/BLE)
+// WI-FI MODE CHANGE REQUEST
 // =============================================================================
 
-// Mode change function for external interfaces (WiFi, BLE)
 void changeAssistMode(int new_mode) {
   if (new_mode >= 0 && new_mode < NUM_ACTIVE_PROFILES) {
     requested_mode.store(new_mode, std::memory_order_relaxed);

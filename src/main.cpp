@@ -1,40 +1,15 @@
 /*
-  Name:    main.cpp - Tailwind Controller for VESC with Torque+PAS+Speed (Multi-Core)
-  Created: 2025
-  Author:  Johannes Lee-Frölich
+  Tailwind ESP32 controller
+  Author: Johannes Lee-Frölich
 
-  Description:
-  Tailwind controller that combines ALL sensors (PAS + Torque + Speed)
-  like Bosch, Shimano etc. Calculates human power and provides
-  proportional, speed-dependent motor assistance.
-
-  MAIN FUNCTIONS:
-  - True Torque+PAS combination: Human Power = Torque × Cadence × 2π
-  - Speed-dependent assist curves (like Bosch: max at 0km/h, min at 25km/h)
-  - Linear interpolation between speed support points
-  - Motor current is calculated dynamically, not fixed
-  - Safety timeouts and sensor monitoring
-  - Different assist modes selectable by reverse pedaling
-  - Light control
-  - Multi-Core Architecture with FreeRTOS
-    - Core 0: Sensor Processing (PAS, Torque, Calculations) - HIGH PRIORITY
-    - Core 1: VESC Communication (UART) - LOWER PRIORITY
-    - Semaphore-based data synchronization
-
-  Hardware:
-  - ESP32 DevKit v1 (3.3V Logic, Dual Core)
-  - Logic Level Converter for 5V sensors (IIC I2C 4-Channel 5V-3.3V)
-  - VESC Motor Controller (Flipsky FESC 6.7 pro mini)
-  - Hall sensors (PAS) for pedal detection on pins (interrupt capable)
-  - Analog torque sensor (needs level converter if 5V sensor)
-  - LED/Light
-  - VESC Hardware Serial on UART2 via level converter
-  - 48V 13S2P Battery, Q100C CST 36V350W Motor
+  The sensor task computes assist from PAS, torque, and speed. The VESC task
+  owns UART communication and dispatches the current request.
 */
 
 #include <Arduino.h>
 #include <VescUart.h>
 #include "boot_diagnostics.h"
+#include "firmware_update.h"
 #include "motor_dispatch.h"
 #include "tailwind_controller.h"
 #ifdef TAILWIND_USB_LOGGING
@@ -135,7 +110,11 @@ void sensorTask(void *pvParameters)
     update_cadence();
 
     // Apply mode changes before evaluating the torque history for this tick.
-    update_mode_selection();
+    if (firmwareUpdateInProgress()) {
+      reverse_steps = 0;
+    } else {
+      update_mode_selection();
+    }
     update_torque();
 
     // 5. Get current speed from VESC data (thread-safe)
@@ -157,7 +136,7 @@ void sensorTask(void *pvParameters)
 
     // 7. Motor status and safety checks
     update_motor_status(current_speed, speed_valid);
-    const bool assist_enabled = motor_enabled;
+    const bool assist_enabled = motor_enabled && !firmwareUpdateInProgress();
     const float commanded_current = assist_enabled ? target_current_amps : 0.0f;
 
     // 8. Update shared sensor data (thread-safe)
@@ -170,7 +149,9 @@ void sensorTask(void *pvParameters)
       sharedSensorData.rider_power_w = human_power_watts;
       sharedSensorData.target_current = commanded_current;
       sharedSensorData.current_mode = current_mode;
-      sharedSensorData.motor_enabled = motor_enabled;
+      sharedSensorData.motor_enabled = assist_enabled;
+      sharedSensorData.pedal_idle = pedal_direction == 0 &&
+                                    millis() - last_pedal_activity >= PEDAL_TIMEOUT_MS;
       sharedSensorData.last_update = millis();
       xSemaphoreGive(dataUpdateSemaphore);
     }
@@ -260,7 +241,7 @@ void vescTask(void *pvParameters)
     const bool command_fresh = command.command_ready && now - command.timestamp <= 100u;
     const float current = motor_dispatch.next(now, motorDispatchVescSample, command_fresh,
                                               command.pedal_forward, command.pedal_released,
-                                              command.target_current);
+                                              firmwareUpdateInProgress() ? 0.0f : command.target_current);
 #ifdef TAILWIND_USB_LOGGING
     const int64_t write_start = esp_timer_get_time();
 #endif

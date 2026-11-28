@@ -92,7 +92,5 @@ void update_debug_simulation();
 
 // Mock variables for torque calibration (for testing)
 extern int torque_standstill_calibrated;
-extern bool torque_calibration_complete;
-extern int torque_calibration_count;
 
 #endif // TEST_MOCKS_H

@@ -10,7 +10,6 @@ void calibrate_torque_sensor() {
   if (debug_mode) {
     Serial.println("TORQUE CALIBRATION: Skipped - Debug mode active");
     torque_standstill_calibrated = TORQUE_STANDSTILL_DEFAULT;
-    torque_calibration_complete = true;
     return;
   }
   
@@ -52,7 +51,6 @@ void calibrate_torque_sensor() {
   // Calculate calibrated value
   if (valid_samples >= (TORQUE_CALIBRATION_SAMPLES / 2)) {  // Need at least 50% valid samples
     torque_standstill_calibrated = (int)(total_readings / valid_samples);
-    torque_calibration_complete = true;
     
     Serial.printf("=== TORQUE CALIBRATION COMPLETED ===\n");
     Serial.printf("Valid samples: %d/%d\n", valid_samples, TORQUE_CALIBRATION_SAMPLES);
@@ -66,12 +64,7 @@ void calibrate_torque_sensor() {
     
     // Fall back to default value
     torque_standstill_calibrated = TORQUE_STANDSTILL_DEFAULT;
-    torque_calibration_complete = true;
   }
-}
-
-bool is_torque_calibration_complete() {
-  return torque_calibration_complete;
 }
 
 // =============================================================================

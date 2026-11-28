@@ -1,312 +1,48 @@
 # Tailwind
 
-An e-bike controller built on ESP32 with dual-core architecture for responsive pedal assist control. This project implements speed-dependent assist profiles with real-time sensor processing and VESC motor controller integration.
+ESP32 firmware for the VESC conversion of a 2018 Ampler Curt. Tailwind reads the original pedal sensors, controls motor assistance over UART, and serves a ride dashboard over Wi-Fi.
 
-## Table of Contents
+## Build and connect
 
-- [What the ESP32 Does](#what-the-esp32-does)
-  - [Core Functionality](#core-functionality)
-  - [How It Works](#how-it-works)
-    - [Multi-Core Architecture](#multi-core-architecture)
-    - [Speed-Dependent Assist Algorithm](#speed-dependent-assist-algorithm)
-    - [Sensor Integration](#sensor-integration)
-    - [VESC Communication Protocol](#vesc-communication-protocol)
-- [System Components](#system-components)
-- [Safety Features](#safety-features)
-- [Getting Started](#getting-started)
-  - [Hardware Setup](#hardware-setup)
-  - [Software Configuration](#software-configuration)
-- [Code Structure](#code-structure)
-- [Key Features](#key-features)
-- [Debug Mode](#debug-mode)
-  - [Debug Features](#debug-features)
-  - [Debug Modes](#debug-modes)
-  - [Simulation Modes](#simulation-modes)
-  - [Debug Configuration](#debug-configuration)
-  - [Serial Monitor Output](#serial-monitor-output)
-- [WiFi Web Interface](#wifi-web-interface)
-  - [How to Access](#how-to-access)
-  - [Assist Profiles](#assist-profiles)
-  - [Ride Recording](#ride-recording)
-  - [HTTP API](#http-api)
-- [USB Ride Diagnostics](#usb-ride-diagnostics)
-- [Legal Compliance](#legal-compliance)
-- [Configuration](#configuration)
-- [Contributing](#contributing)
-- [License](#license)
-
-<img src="/_documentation/concept.png" alt="Tailwind System Concept" width="500">
-
-## What the ESP32 Does
-
-The ESP32 acts as the intelligent brain of the tailwind system, processing multiple sensor inputs and controlling motor assistance in real-time. Here's how it works:
-
-### Core Functionality
-- **Pedal Assist Control**: Monitors pedal activity through PAS (Pedal Assist Sensor) and provides appropriate motor assistance
-- **Speed-Dependent Assistance**: Dynamically adjusts assist levels based on current speed using interpolated curves
-- **Torque Sensing**: Reads rider torque input for more natural and responsive assistance
-- **VESC Integration**: Communicates with VESC motor controller via UART for motor control and telemetry
-- **Safety Monitoring**: Continuously monitors battery voltage, temperature, and system health
-
-### How It Works
-
-#### Multi-Core Architektur
-The ESP32's dual-core processor is utilized for optimal performance:
-
-- **Core 0 (Sensor Core)**: Handles time-critical sensor processing
-  - PAS sensor interrupts and debouncing
-  - Torque sensor ADC readings
-  - Assist level calculations
-  - Mode switching and button inputs
-
-- **Core 1 (Communication Core)**: Manages external communication
-  - VESC UART communication
-  - Speed data retrieval
-  - Motor control commands
-  - Debug output and monitoring
-
-#### Speed-Dependent Assist Algorithm
-
-| Mode | API ID | GPIO4 LED flashes | Assistance |
-|------|--------|-------------------|------------|
-| Standard | `0` | 1 | Startup mode. Uses the Urban speed curve or the saved Custom curve when selected in the web interface. |
-| Turbo | `1` | 2 | Requests up to 350 W with confirmed forward pedaling, subject to the 15 A motor-current command limit and VESC limits. |
-| Aus | `2` | 3 | Disables motor assistance. |
-
-Backpedal one full revolution (32 valid reverse sensor transitions) to advance through Standard → Turbo → Aus → Standard. Forward pedaling or a pause clears a partial revolution. Turbo turns on the GPIO2 status LED.
-
-| Speed (km/h) | 0 | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 |
-|--------------|---|---|----|----|----|----|----|----|----|
-| Standard multiplier | 6 | 4 | 3 | 3.5 | 4.5 | 5.5 | 6.5 | 7.5 | 8.5 |
-
-Standard interpolates its multiplier between the configured speeds. Standard and Turbo start with 8 A and 15 A launch limits respectively and blend into their rolling calculations between 2 and 8 km/h. The commanded current rises at up to 20 A/s through 12 km/h and up to 80 A/s from 20 km/h. The VESC dispatcher checks pedal state, telemetry freshness, and faults before sending current.
-
-Both assisting modes use the left-crank torque sensor. The firmware takes the measured left load as it arrives and can reuse a measured sample 16 forward PAS steps later, half a crank revolution. The copy requires fresh forward pedal motion and a contiguous history. The raw torque threshold continues to control motor enable. The motor stops when measured speed exceeds 45 km/h.
-
-#### Sensor Integration
-
-**PAS (Pedal Assist Sensor)**
-- 8 hall sensors per crank revolution
-- Interrupt-driven with hardware debouncing
-- Calculates pedaling cadence and direction
-- Provides immediate assist activation/deactivation
-
-**Torque Sensor**
-- Analog measurement of left-crank torque
-- 12V supply via step-up converter
-- Real-time torque-based assist scaling
-- Natural riding feel with proportional assistance
-
-**Speed Sensor**
-- Derived from VESC eRPM data
-- Motor pole pairs and gear ratio calculation
-- Accurate speed measurement for assist curves
-- Used for legal speed limit compliance
-
-#### VESC Communication Protocol
-
-The system communicates with the VESC motor controller using:
-- UART protocol at 115200 baud
-- Real-time telemetry data retrieval
-- Current-based motor control commands
-- Battery monitoring and protection
-
-## System Components
-
-- **Microcontroller**: ESP32 DevKit v1 (dual-core, 3.3V logic)
-- **Motor Controller**: VESC (Flipsky FESC 6.7 pro mini)
-- **Motor**: Q100C CST 36V/350W Hub Motor with 14.2:1 gear ratio
-- **Battery**: 48V 13S2P Li-ion with integrated BMS
-- **Sensors**: PAS hall sensors, analog torque sensor, optional wheel speed sensor
-- **Additional**: Logic level converters, step-up converter, MOSFET headlight control
-
-## Safety Features
-
-- **Battery Protection**: Voltage monitoring with automatic cutoff
-- **Thermal Protection**: Temperature monitoring and throttling
-- **Speed Limiting**: Configurable maximum assist speed
-- **Fault Detection**: System health monitoring with error codes
-- **Fail-Safe**: Graceful degradation when sensors fail
-
-## Getting Started
-
-### Hardware Setup
-For complete wiring instructions and component connections, see [Wiring Guide](/_documentation/Wiring.md).
-
-### Software Configuration
-1. Install PlatformIO IDE
-2. Clone this repository
-3. Configure your specific motor and battery parameters in `include/tailwind_controller.h`
-4. Upload the `esp32doit-devkit-v1` environment to the ESP32. WiFi is enabled by default on this branch.
-
-The ESP32 build excludes the BLE module, whose [source](src/ble_telemetry.cpp) and [API reference](_documentation/BLE_API_Reference.md) remain in the repository. The HTML page is served from flash, and WiFi startup reports the available heap over USB serial.
-
-## Code Structure
-
-```
-src/
-├── main.cpp              # Multi-core initialization and main loops
-├── config.cpp            # Assist profiles and global variables
-├── assist_calculation.cpp # Speed-dependent assist algorithms
-├── motor_control.cpp     # VESC control and safety limits
-├── pas_sensor.cpp        # PAS interrupt handling and debouncing
-├── torque_sensor.cpp     # Analog torque measurement
-├── vesc_communication.cpp # UART protocol with VESC
-├── mode_management.cpp   # User interface and mode switching
-├── debug_output.cpp      # Serial monitoring and diagnostics
-├── wifi_telemetry.cpp    # Access point and HTTP API
-└── initialization.cpp    # Hardware setup and calibration
-```
-
-## Key Features
-
-- ✅ **Real-time Performance**: Sub-millisecond sensor response times
-- ✅ **Smooth Assistance**: Linear interpolation prevents power jerks
-- ✅ **Energy Efficient**: Smart algorithms maximize range
-- ✅ **User Friendly**: Simple mode switching with LED feedback
-- ✅ **Diagnostic Tools**: Comprehensive debug output and monitoring
-- ✅ **Safety First**: Multiple protection layers and fail-safes
-- ✅ **WiFi Interface**: Live data, assist mode selection, and browser-based ride recording
-- ✅ **Open Source**: Fully documented and customizable
-
-## Debug Mode
-
-The system includes comprehensive debugging and testing capabilities for development and troubleshooting:
-
-### Debug Features
-- **Real-time Monitoring**: Serial output shows sensor states, speed, torque, and system status
-- **Sensor Simulation**: Simulate PAS and torque sensors without physical hardware
-- **Performance Analysis**: Monitor loop times, sensor response, and algorithm performance
-- **Built-in LED Status**: GPIO2 LED indicates system status and debug information
-
-### Debug Modes
-1. **Normal Debug**: Real sensors with detailed serial output
-2. **PAS Simulation**: Simulated pedal sensor for testing without pedaling
-3. **Torque Simulation**: Simulated torque values for algorithm testing
-4. **Systematic Testing**: Automated testing of all cadence/torque combinations
-
-### Simulation Modes
-- **Smooth Cycle**: Realistic cycling simulation with varying cadence and torque
-- **Systematic Test**: Tests predefined combinations of cadence (20-120 RPM) and torque (5-40 Nm)
-
-### Debug Configuration
-
-Enable debug features in `include/tailwind_controller.h`:
-```cpp
-// debug_mode will skip reading real values from pas and torque and instead
-// cycle through torque and cadence values automatically. 
-// ATTENTION: it WILL SPIN the motor, so be aware that it actually can spin freely!!
-bool debug_mode = true;              // Enable debug mode
-bool debug_simulate_pas = false;     // Simulate PAS sensor / or use the physical sensor
-bool debug_simulate_torque = false;  // Simulate torque sensor / or use the physical sensor
-```
-
-### Serial Monitor Output
-The debug output shows:
-- Sensor states (A/B hall sensors)
-- Pedal direction and position
-- Cadence in RPM
-- Speed in km/h
-- Raw and filtered torque values
-- Current assist factor and motor current
-- System warnings and error states
-
-## WiFi Web Interface
-
-### How to Access
-
-1. Join the local WiFi network `Tailwind` with the WPA2 password `tailwind`.
-2. Open [http://192.168.4.1](http://192.168.4.1) in your browser. The page shows live telemetry and lets you select Standard, Turbo, or Aus. The firmware starts in Standard and accepts reverse pedaling for mode selection.
-
-### Assist Profiles
-
-Edit the Custom curve by dragging the points or entering the multipliers directly. The default curve uses the Standard values at 0, 5, 10, 15, 20, 30, and 40 km/h. Each multiplier ranges from 0.0 to 10.0 in steps of 0.1. Enable the Custom curve for Standard in the web interface. The saved curve and its selection persist across power cycles.
-
-### Ride Recording
-
-Start a ride on the webpage and keep the page open in the foreground. About once a second, the page stores a telemetry sample in IndexedDB on that device. Locking the screen, switching apps, or losing WiFi can cause gaps. Export a finished ride as CSV from the same browser. Clearing its site data removes the saved rides.
-
-The ride shows net energy from the change in consumed Wh minus the change in returned Wh. A detected counter reset suppresses the net figure. The CSV includes both raw counters. The displayed speed is estimated from motor RPM and can drop to zero when the geared hub freewheels.
-
-Starting a recording writes a ride record in the browser and uses the same status polling as live view. After a lost connection the dashboard compares the ESP boot ID to distinguish a reboot from a connection interruption. The status API and ride CSV include the ESP reset reason and boot ID.
-
-### HTTP API
-
-| Method | Path | Result |
-| --- | --- | --- |
-| GET | `/api/status` | JSON sample with mode, pedal data, the phase-current request, and VESC telemetry. Unavailable VESC values are `null`. |
-| POST | `/api/mode` | Queues a mode change and returns HTTP 202. The next status sample confirms the active mode. |
-| GET | `/api/profiles` | Returns curve speeds, factory and Custom multipliers in tenths, the Turbo power ceiling, and `custom_enabled`. |
-| POST | `/api/profiles` | Stores a Custom curve and returns HTTP 200. |
-| POST | `/api/profiles/custom-enabled` | Enables or disables the saved Custom curve for Standard. |
-
-For a mode change, send `mode=0` (Standard), `mode=1` (Turbo), or `mode=2` (Aus) as `application/x-www-form-urlencoded`. Use the same format to select the Standard curve with `enabled=1` (Custom) or `enabled=0` (factory). To save a curve, send seven comma-separated integers from 0 to 100 as `text/plain`, for example `60,40,30,35,45,65,85` for the default values. The writes use the fixed AP IP and the header `X-Tailwind-Request: 1`.
-
-In the status sample, `battery_a` comes from VESC input current and `motor_a` from motor phase current. `duty` is a fraction, so `0.5` means 50%. `watt_hours` and `watt_hours_charged` are cumulative VESC counters.
-
-## USB Ride Diagnostics
-
-Build the `esp32-usb-logging` PlatformIO environment for a diagnostic ride. Upload that environment to the ESP, then connect its USB port to an Android phone in USB host mode. Use **460800 baud, 8N1**, with flow control off. [UsbTerminal for Android](https://github.com/liorhass/UsbTerminal) supports the CH340 converter and session files. Start file logging before the first pedal stroke and export the raw text file. The ESP streams continuously after boot in this environment. The regular `esp32doit-devkit-v1` environment runs the WiFi dashboard at its usual 115200-baud console speed. WiFi is off in the USB environment so the measurement isolates the controls and VESC link.
-
-Use `esp32-usb-logging-wifi` to run the dashboard and 460800-baud USB trace together. The USB trace continues while the browser starts, saves or stops a ride recording. The boot ID is shared between the USB and WiFi streams.
-
-For Android capture problems, the `esp32-usb-logging-230400` environment provides the same USB trace at **230400 baud, 8N1**. Select that rate in the phone's serial settings for the comparison. The ESP sensor, VESC command, and VESC query rates are the same as in the 460800-baud build.
+Check the [wiring](./_documentation/Wiring.md), [hardware constants](./include/tailwind_controller.h), and [assist settings](./src/config.cpp). Build with PlatformIO.
 
 ```sh
-pio run -e esp32-usb-logging
-python3 tools/usb_log_to_csv.py ride.txt
+pio run -e esp32doit-devkit-v1
+pio run -e esp32doit-devkit-v1 -t upload
+pio device monitor -b 115200
 ```
 
-The converter produces `sensor.csv`, `commands.csv`, `vesc.csv`, and `boots.csv` and reports sequence gaps by boot and stream. The `uptime_us` values share an ESP clock within each `boot_id`. The log is saved by the USB host.
+Keep the pedals unloaded at startup so the ESP32 can calibrate the torque zero. Join Wi-Fi **Tailwind** with password `tailwind` and open [the dashboard](http://192.168.4.1).
 
-| Record | Nominal rate | What to compare at launch |
+Once the ESP32 has the two-slot layout from the USB installation, the dashboard accepts [firmware updates over Wi-Fi](./_documentation/Diagnostics.md#firmware-updates-over-wi-fi). The older single-slot layout requires a one-time USB upload with the new partition table.
+
+## Ride modes
+
+Standard is active when the controller starts. One full backward crank revolution cycles through Standard → Turbo → Aus. The GPIO4 LED blinks once, twice, or three times respectively. The dashboard can also select the mode.
+
+| Mode | API ID | Assistance |
 | --- | --- | --- |
-| Sensor | 100 Hz | PAS movement and direction, calibrated and measured ADC values, measured left torque (`torque_nm`), effective assist torque (`filtered_torque_nm`), cadence, and gated current request before the dispatch ramp. |
-| Command | Up to 20 Hz | Actual UART dispatch and the `sensor_seq` of the command that the VESC task picked up. The VESC protocol's current command has no acknowledgment. |
-| VESC | About 10 Hz | Query duration and reply status, motor and battery current, eRPM, duty, voltage, energy counters and fault code. |
+| Standard | `0` | Speed-dependent assistance with an 8 A launch limit. Use the built-in curve or enable the saved **Custom** curve in the dashboard. |
+| Turbo | `1` | Up to 350 W of requested rolling assistance and a 15 A launch limit. |
+| Aus | `2` | Motor assistance off. |
 
-Capture a few starts from rest in Standard and Turbo. Match the sensor `seq` to `sensor_seq` in the UART command within the same boot, then look for rising motor current and eRPM in the VESC rows. Some sensor decisions are superseded before a UART dispatch. Motor-derived speed can read zero while the wheel freewheels. Phase current is measured by the VESC. Output torque and actual wheel speed while coasting require other measurements.
+The two assisting modes blend from their launch settings into rolling assistance between 2 and 8 km/h. The ESP limits the motor-current command to 15 A. The VESC applies its own limits.
 
-## Legal Compliance
+The [torque sensor](<./_documentation/TorqueSensor/Torque Sensor.md>) reads load at the left crank. Standard and Turbo reuse a valid measured sample 16 forward PAS steps later, half a crank revolution. Reverse pedaling, a pause, or a break in the step sequence clears the history. The live ADC threshold still controls assistance.
 
-**⚠️ Important Notice: This controller is NOT compliant with European e-bike regulations (EN 15194).**
+The dashboard stores rides in the browser and exports CSV. The Custom curve and its selection are saved on the ESP32.
 
-This is an open-source project designed for:
-- Research and educational purposes
-- Private property use only
-- Countries/regions without strict e-bike speed limitations
-- Custom applications where regulations permit
+## Diagnostics and hardware
 
-**Key differences from EU regulations:**
-- No 25 km/h speed limit enforcement
-- Configurable Standard assist curve with speed points through 40 km/h
-- No automatic power limitation at legal speeds
-- Full user control over assist parameters
+- [USB ride traces, the HTTP API, and VESC passthrough](./_documentation/Diagnostics.md)
+- [Wiring and connector references](./_documentation/Wiring.md)
+- [Q100C motor data and service photos](./_documentation/Motor/Motor.md)
+- [Original BAC500 controller](<./_documentation/Ampler Controller BAC500/Readme.md>) and [charging port](<./_documentation/Charging port/Readme.md>)
+- [Enclosures and printed parts](./_documentation/3DPrints/readme.md) and [earlier Arduino reference](./_documentation/Arduino/Readme.md)
+- [Concept drawing](./_documentation/concept.png), [editable file](./_documentation/Concept.tldr), and [source photo](./_documentation/Images/configurator-curt-matte-black-belt-0-carrier.jpg)
 
-**User Responsibility:** It is the user's responsibility to ensure compliance with local laws and regulations when using this controller on public roads.
+Run the native tests with `pio test -e test`. The firmware uses the [bundled VescUart library](./lib/VescUart/README.md).
 
-## Configuration
+Tailwind is an experimental controller. Its current configuration does not enforce a 25 km/h assist cutoff.
 
-To customize the controller for your specific setup:
-
-- **Hardware Settings**: Motor specifications, battery parameters, and pin assignments are configured in `include/tailwind_controller.h`
-- **Assist Profiles**: Speed curves, assist modes, and behavior profiles are defined in `src/config.cpp`
-- **Speed Points**: Modify the `SPEED_POINTS_KMH` array to change speed ranges for assist curves
-- **Motor Parameters**: Adjust pole count, gear ratios, and power limits for your specific motor
-
-## Contributing
-
-This is an open-source project. Contributions, improvements, and adaptations are welcome! Please see the wiring documentation and code comments for technical details.
-
-## License
-
-This project is released under the MIT License. The hardware designs, software code, and documentation are freely available for:
-- Personal use and modification
-- Educational and research purposes
-- Commercial and non-commercial applications
-- Further development and improvement
-- Distribution and selling of modified versions
-
-The MIT License allows you to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of this software, with the only requirement being to include the original copyright notice and license text.
-
-Feel free to fork, modify, and share your improvements with the community!
+[MIT License](./LICENSE)

@@ -1,33 +1,26 @@
-Q100C CST 36V350W Rear Driving V-brake, rim-brake, Disc-Brake compatible EBike Hub Motor Specification:
-1. Voltage: 36V.
-2. For brake type: For V-brake, rim brake and disc brake.
-3. Connector: Sensorless Waterproof, Hall sensor and sensorless compatible or waterproof hall sensor plug.
-4. Dropouts: 135mm.
-5. reduction ratio: 14.2
-6. rotor alnico number: 16
+# Q100C CST rear hub motor
 
-7. Weight: 2.1Kg
+The retrofit uses a Q100C CST geared rear hub motor with a nominal 36 V / 350 W rating. The project notes list 135 mm rear dropout spacing, 36 spoke holes, a mass of 2.1 kg, an internal reduction of 14.2:1 and 16 rotor poles. The archived specifications list compatibility with rim and disc brakes, and waterproof connector options with or without Hall connections.
 
-8. Hole: 36-holes
+The seller notes pair the 201 rpm version with 24–28 inch and 700C wheels and the 328 rpm version with 16–24 inch wheels. They describe a bare motor supplied with its cable and screws.
 
-It is only the bare motor without rim and spokes. With a motor cable and screws included.
+## References
 
-P.S. : High speed means low torque. Low speed means high torque. RPM means "Revolutions Per Minute". 201RPM is often used for 24", 26", 700C and 28" rim. 328RPM is often used for 16", 20" and 24" rim.
+- [Q100C CST load and performance curves](files/Q100C-Curve.pdf)
+- [Q100C CST dimension drawing](files/Q100CST%20Outline.pdf)
+- [Hub-motor teardown photos](files/1/readme.md)
+- [Archived VESC application configuration](files/250907vesc_appconf.xml). This is a reference snapshot of application settings. The firmware does not load it.
 
-WIRING: 
+## Motor cable notes
 
-Main Phases: 
+| Connection | Recorded wire color |
+| --- | --- |
+| Phase A | Green |
+| Phase B | Yellow |
+| Phase C | Blue |
+| Rotation pulse, one per turn | White |
+| Hall H1 | Orange |
+| Hall H2 | Yellow |
+| Hall H3 | Green |
 
-GREEN PHASE A
-YELLOW PHASE B
-BLUE    PHASE C
-
-Rotation Encoder: 
-
-White: 1 Signal per rotation
-
-Hall Sensor: 
-
-H3 GREEN
-H2 YELLOW
-H1 ORANGE
+The phase and Hall groups reuse colors. See the [retrofit wiring](../Wiring.md) for the full connections.

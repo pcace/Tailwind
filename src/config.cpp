@@ -1,5 +1,4 @@
 #include "tailwind_controller.h"
-#include <VescUart.h>
 
 // =============================================================================
 // TELEMETRY CONFIGURATION
@@ -67,10 +66,8 @@ int raw_torque_value = 0;
 float crank_torque_nm = 0.0;
 float filtered_torque = 0.0;
 
-// Torque sensor calibration variables
+// Torque sensor calibration
 int torque_standstill_calibrated = TORQUE_STANDSTILL_DEFAULT; // Start with default value
-bool torque_calibration_complete = false;                     // Calibration not done yet
-int torque_calibration_count = 0;                             // Sample counter
 
 // Speed and assist
 float current_speed_kmh = 0.0;
@@ -89,8 +86,6 @@ int current_mode = MODE_STANDARD;
 bool motor_enabled = false;
 bool lightOn = false;
 unsigned long last_pedal_activity = 0;
-unsigned long last_loop_time = 0;
-unsigned long last_vesc_data_time = 0;
 
 // Battery monitoring
 float battery_voltage = 0.0;

@@ -96,6 +96,7 @@ struct SharedSensorData
   float target_current;
   int current_mode;
   bool motor_enabled;
+  bool pedal_idle;
   unsigned long last_update;
 };
 
@@ -209,10 +210,8 @@ extern int raw_torque_value;      // Raw 12-bit ADC value
 extern float crank_torque_nm;     // Measured left-crank torque [Nm]
 extern float filtered_torque;     // Measured or replayed assist torque [Nm]
 
-// Torque sensor calibration variables
+// Torque sensor calibration
 extern int torque_standstill_calibrated; // Calibrated neutral position value
-extern bool torque_calibration_complete; // Calibration status flag
-extern int torque_calibration_count;     // Current calibration sample count
 
 // Speed and assist
 extern float current_speed_kmh;     // Current speed [km/h]
@@ -231,8 +230,6 @@ extern int current_mode;   // Current assist mode (0 to NUM_ACTIVE_PROFILES-1)
 extern bool motor_enabled; // Motor on/off
 extern bool lightOn;       // Light status
 extern unsigned long last_pedal_activity;
-extern unsigned long last_loop_time;
-extern unsigned long last_vesc_data_time;
 
 // Battery monitoring
 extern float battery_voltage;                 // Current battery voltage [V]
@@ -309,9 +306,8 @@ void pas_interrupt_handler(); // Interrupt handler for PAS sensors (ESP32 doesn'
 void update_cadence();
 void update_torque();
 
-// Torque sensor calibration functions
-void calibrate_torque_sensor();        // Perform initial torque sensor calibration
-bool is_torque_calibration_complete(); // Check if calibration is finished
+// Torque sensor calibration
+void calibrate_torque_sensor();
 
 // VESC communication
 void update_vesc_data();
@@ -328,7 +324,7 @@ void update_motor_status(float speed_kmh, bool speed_valid);
 
 // Mode management
 void update_mode_selection();
-void changeAssistMode(int new_mode); // External mode change interface for WiFi/BLE
+void changeAssistMode(int new_mode); // Queue a mode change from the WiFi dashboard
 
 // Debug
 void print_debug_info();

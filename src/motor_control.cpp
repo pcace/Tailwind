@@ -1,5 +1,4 @@
 #include "tailwind_controller.h"
-#include "wifi_telemetry.h"
 
 void update_motor_status(float speed_kmh, bool speed_valid) {
   const unsigned long now = millis();
@@ -35,7 +34,6 @@ void update_motor_status(float speed_kmh, bool speed_valid) {
 
   if (current_cadence_rpm > 250.0f) {
     Serial.println("MOTOR: Disabled due to excessive cadence");
-    addLogMessage("WARNING: Motor stopped - excessive cadence (" + String(current_cadence_rpm) + " RPM)");
   }
 #endif
 
@@ -44,7 +42,6 @@ void update_motor_status(float speed_kmh, bool speed_valid) {
     target_current_amps = 0.0f;
 #ifndef TAILWIND_USB_LOGGING
     Serial.println("EMERGENCY: Speed limit exceeded - motor disabled!");
-    addLogMessage("EMERGENCY: Speed limit exceeded (" + String(speed_kmh) + " km/h) - motor stopped!");
 #endif
   }
 }

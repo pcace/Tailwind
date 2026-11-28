@@ -37,12 +37,15 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     dt { color:var(--muted); font-size:.85rem; }
     dd { margin:0; font-size:1.15rem; font-weight:600; font-variant-numeric:tabular-nums; }
     #mode-message,#record-message,#storage-message,#profile-message { margin-top:.5rem; }
-    #profile-view,#curve-inputs input { width:100%; min-height:2.75rem; padding:.4rem .55rem; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:.55rem; }
+    #profile-view,#curve-inputs input,.firmware-form input { width:100%; min-height:2.75rem; padding:.4rem .55rem; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:.55rem; }
     #profile-view { width:auto; }
     .profile-toggle { display:flex; align-items:center; gap:.5rem; margin-top:.7rem; }
     #profile-chart { display:block; width:100%; height:13rem; margin-top:.7rem; }
     #profile-chart.editing { touch-action:none; cursor:ns-resize; }
     #curve-inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(4rem,1fr)); gap:.5rem; margin:.7rem 0; }
+    .firmware-form { display:grid; gap:.65rem; }
+    .firmware-form label { display:grid; min-width:0; gap:.2rem; }
+    .firmware-form progress { width:100%; accent-color:var(--accent); }
     @media (max-width:21rem) { .modes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     #rides { margin:.6rem 0 0; padding:0; list-style:none; }
     #rides li { display:flex; justify-content:space-between; align-items:center; gap:.65rem; border-top:1px solid var(--line); padding:.55rem 0; }
@@ -110,6 +113,24 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
       <button id="reload-profiles" type="button" hidden>Erneut laden</button>
     </div>
   </section>
+  <section aria-labelledby="firmware-heading">
+    <h2 id="firmware-heading">Firmware-Update</h2>
+    <form id="firmware-form" class="panel firmware-form">
+      <p class="subtle">Fahrrad anhalten und vor dem Update den Modus Aus wählen.</p>
+      <label>Firmware-Datei (firmware.bin)
+        <input id="firmware-file" type="file" accept=".bin,application/octet-stream" required disabled>
+      </label>
+      <label>Update-Schlüssel (32 Hex-Zeichen)
+        <input id="firmware-key" type="password" pattern="[A-Fa-f0-9]{32}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required disabled>
+      </label>
+      <div class="buttons">
+        <button id="firmware-upload" class="primary" type="submit" disabled>Firmware aktualisieren</button>
+        <button id="firmware-retry" type="button" hidden>Erneut prüfen</button>
+      </div>
+      <progress id="firmware-progress" max="100" aria-label="Upload-Fortschritt" hidden></progress>
+      <p id="firmware-message" class="subtle" role="status">Prüfe Update-Verfügbarkeit …</p>
+    </form>
+  </section>
   <section aria-labelledby="rides-heading">
     <h2 id="rides-heading">Gespeicherte Fahrten</h2>
     <p id="storage-message" class="subtle" role="status">Lade Fahrten …</p>
@@ -121,6 +142,10 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
   const $ = id => document.getElementById(id);
   const modeButtons = [...document.querySelectorAll('[data-mode]')];
   const modeNames = ['Standard', 'Turbo', 'Aus'];
+  const firmwareFile = $('firmware-file');
+  const firmwareKey = $('firmware-key');
+  const firmwareProgress = $('firmware-progress');
+  const firmwareMessage = $('firmware-message');
   const labels = [
     ['rider_w', 'Fahrerleistung', 'W', 0],
     ['cadence_rpm', 'Trittfrequenz', 'U/min', 0],
@@ -164,14 +189,25 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
   let activeRide = null;
   let recordBusy = false;
   let pendingSample = Promise.resolve();
+  let firmwareAvailable = false;
+  let firmwareUploading = false;
+  let firmwareRestart = null;
+
+  function firmwareReady() {
+    return firmwareAvailable && !firmwareUploading && !firmwareRestart &&
+      latest?.mode === 2 && !modeBusy && !requestedMode &&
+      firmwareFile.files[0]?.size > 0 && /^[A-Fa-f0-9]{32}$/.test(firmwareKey.value);
+  }
 
   function updateButtons() {
     for (const button of modeButtons) {
-      button.disabled = !latest || modeBusy;
+      button.disabled = !latest || modeBusy || firmwareUploading || !!firmwareRestart;
       button.setAttribute('aria-pressed', String(latest?.mode === Number(button.dataset.mode)));
     }
     $('start').disabled = !db || !latest || recordBusy || !!activeRide;
     $('stop').disabled = recordBusy || !activeRide;
+    firmwareFile.disabled = firmwareKey.disabled = !firmwareAvailable || firmwareUploading || !!firmwareRestart;
+    $('firmware-upload').disabled = !firmwareReady();
   }
 
   function modeMessage(message) {
@@ -202,6 +238,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
         requestedMode = null;
       }
     }
+    checkFirmwareRestart(data);
     updateButtons();
   }
 
@@ -221,6 +258,102 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     if (Number.isInteger(previousId) && Number.isInteger(data.boot_id)) return previousId !== data.boot_id;
     return data.uptime_ms < previousUptime;
   }
+
+  async function loadFirmwareAvailability() {
+    const retry = $('firmware-retry');
+    retry.hidden = true;
+    firmwareAvailable = false;
+    updateButtons();
+    try {
+      const status = await request('/api/firmware');
+      if (typeof status.available !== 'boolean') throw new SyntaxError();
+      firmwareAvailable = status.available;
+      firmwareMessage.textContent = firmwareAvailable ? '' : 'Firmware-Updates sind auf diesem ESP nicht verfügbar.';
+    } catch {
+      firmwareMessage.textContent = 'Update-Verfügbarkeit konnte nicht geprüft werden.';
+      retry.hidden = false;
+    }
+    updateButtons();
+  }
+
+  function checkFirmwareRestart(data) {
+    if (!firmwareRestart) return;
+    const {boot_id, uptime_ms, deadline} = firmwareRestart;
+    if (data && bootChanged(boot_id, uptime_ms, data)) {
+      firmwareRestart = null;
+      firmwareFile.value = '';
+      firmwareMessage.textContent = 'Firmware gespeichert. Der ESP ist neu gestartet.';
+    } else if (performance.now() > deadline) {
+      firmwareRestart = null;
+      firmwareMessage.textContent = 'Firmware gespeichert. Verbinde dich erneut mit dem WLAN Tailwind, um den Neustart zu prüfen.';
+    }
+  }
+
+  function firmwareUpload(file, key) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/firmware');
+      xhr.timeout = 180000;
+      xhr.responseType = 'json';
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-Tailwind-Request', '1');
+      xhr.setRequestHeader('X-Tailwind-Update-Key', key);
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) firmwareProgress.value = 100 * event.loaded / event.total;
+      };
+      xhr.upload.onload = () => { firmwareMessage.textContent = 'Der ESP prüft und speichert die Firmware …'; };
+      xhr.onload = () => resolve({status:xhr.status, reply:xhr.response});
+      xhr.onerror = xhr.ontimeout = xhr.onabort = reject;
+      xhr.send(file);
+    });
+  }
+
+  const firmwareErrors = {
+    forbidden:'Der ESP hat die Update-Anfrage abgelehnt.',
+    invalid_update_key:'Der Update-Schlüssel ist ungültig.',
+    select_off_and_stop:'Halte das Fahrrad an und wähle Aus.',
+    update_in_progress:'Auf dem ESP läuft bereits ein Update.',
+    invalid_firmware_size:'Die Dateigröße passt nicht zum verfügbaren Firmware-Speicher.',
+    expected_firmware_binary:'Der ESP erwartet eine Firmware-Binärdatei.',
+    invalid_firmware_image:'Der ESP hat die Firmware-Datei als ungültig erkannt.',
+    upload_interrupted:'Die Datei wurde nicht vollständig übertragen.',
+    flash_write_failed:'Der ESP konnte die Firmware nicht speichern.',
+    update_unavailable:'Firmware-Updates sind auf diesem ESP nicht verfügbar.'
+  };
+
+  firmwareFile.addEventListener('change', updateButtons);
+  firmwareKey.addEventListener('input', updateButtons);
+  $('firmware-retry').addEventListener('click', loadFirmwareAvailability);
+  $('firmware-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!firmwareReady()) return;
+    const beforeUpdate = latest;
+    firmwareUploading = true;
+    updateButtons();
+    firmwareProgress.value = 0;
+    firmwareProgress.hidden = false;
+    firmwareMessage.textContent = 'Firmware wird übertragen …';
+    try {
+      const upload = firmwareUpload(firmwareFile.files[0], firmwareKey.value.toLowerCase());
+      firmwareKey.value = '';
+      const {status, reply} = await upload;
+      if (status === 200 && reply?.restarting === true) {
+        firmwareRestart = {boot_id:beforeUpdate.boot_id, uptime_ms:beforeUpdate.uptime_ms, deadline:performance.now() + 60000};
+        firmwareMessage.textContent = 'Firmware gespeichert. Der ESP startet neu …';
+        checkFirmwareRestart(latest);
+      } else if (status !== 200) {
+        firmwareMessage.textContent = firmwareErrors[reply?.error] || 'Firmware-Update fehlgeschlagen (HTTP ' + status + ').';
+      } else {
+        throw new Error('Unerwartete Update-Antwort');
+      }
+    } catch {
+      firmwareMessage.textContent = 'Der ESP hat den Upload nicht bestätigt. Prüfe die Verbindung zum WLAN Tailwind.';
+    } finally {
+      firmwareUploading = false;
+      firmwareProgress.hidden = true;
+      updateButtons();
+    }
+  });
 
   function bootMessage(message) {
     $('boot-message').textContent = message;
@@ -667,6 +800,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     $('storage-message').textContent = 'Dieser Browser konnte den Fahrtspeicher nicht laden.';
   });
   loadProfiles();
+  loadFirmwareAvailability();
   poll();
 </script>
 </body>

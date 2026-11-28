@@ -168,7 +168,6 @@ void tailwind_setup()
   calibrate_torque_sensor();
 
   // Set initial values
-  last_loop_time = millis();
   last_pedal_activity = millis();
 
   Serial.println("=== Tailwind Controller v2.0 ===");

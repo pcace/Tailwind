@@ -1,10 +1,12 @@
 #include "wifi_telemetry.h"
 #include "boot_diagnostics.h"
+#include "firmware_update.h"
 #include "tailwind_controller.h"
 #include "wifi_page.h"
 
 #include <WiFi.h>
 #include <esp_http_server.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include <cmath>
 #include <cstdio>
@@ -320,6 +322,80 @@ esp_err_t handleCustomEnabled(httpd_req_t *request)
   return sendJson(request, "200 OK", enabled ? R"({"custom_enabled":true})" : R"({"custom_enabled":false})");
 }
 
+bool firmwareUpdateSafeToStart()
+{
+  if (xSemaphoreTake(dataUpdateSemaphore, pdMS_TO_TICKS(10)) != pdTRUE) {
+    return false;
+  }
+  const SharedSensorData sensor = sharedSensorData;
+  const SharedVescData vesc = sharedVescData;
+  xSemaphoreGive(dataUpdateSemaphore);
+
+  const unsigned long now = millis();
+  const bool reported_motion = vesc.telemetry_valid && vesc.last_update != 0 &&
+                               now - vesc.last_update < snapshot_expiry_ms &&
+                               ((vesc.data_valid && vesc.speed_kmh > 0.5f) ||
+                                std::fabs(vesc.actual_current) > 0.5f);
+  return sensor.last_update != 0 && now - sensor.last_update < snapshot_expiry_ms &&
+         sensor.current_mode == MODE_OFF && sensor.pedal_idle && !sensor.motor_enabled &&
+         sensor.target_current <= 0.0f && !reported_motion;
+}
+
+esp_err_t handleFirmwareStatus(httpd_req_t *request)
+{
+  return sendJson(request, "200 OK", firmwareUpdatesAvailable()
+      ? R"({"available":true})"
+      : R"({"available":false})");
+}
+
+int readFirmwareChunk(void *context, uint8_t *buffer, size_t length)
+{
+  auto *request = static_cast<httpd_req_t *>(context);
+  return httpd_req_recv(request, reinterpret_cast<char *>(buffer), length);
+}
+
+esp_err_t handleFirmwareUpload(httpd_req_t *request)
+{
+  if (!writeAuthorized(request)) {
+    return sendJson(request, "403 Forbidden", R"({"error":"forbidden"})");
+  }
+  if (!firmwareUpdatesAvailable()) {
+    return sendJson(request, "503 Service Unavailable", R"({"error":"update_unavailable"})");
+  }
+  char key[33];
+  if (httpd_req_get_hdr_value_str(request, "X-Tailwind-Update-Key", key, sizeof(key)) != ESP_OK ||
+      !firmwareUpdateKeyMatches(key)) {
+    return sendJson(request, "403 Forbidden", R"({"error":"invalid_update_key"})");
+  }
+  if (!contentTypeMatches(request, "application/octet-stream")) {
+    return sendJson(request, "415 Unsupported Media Type", R"({"error":"expected_firmware_binary"})");
+  }
+
+  switch (writeFirmwareUpdate(request->content_len, readFirmwareChunk, request, firmwareUpdateSafeToStart)) {
+    case FirmwareUpdateResult::Accepted: {
+      const esp_err_t result = sendJson(request, "200 OK", R"({"restarting":true})");
+      vTaskDelay(pdMS_TO_TICKS(300));
+      esp_restart();
+      return result;
+    }
+    case FirmwareUpdateResult::Unavailable:
+      return sendJson(request, "503 Service Unavailable", R"({"error":"update_unavailable"})");
+    case FirmwareUpdateResult::InvalidSize:
+      return sendJson(request, "413 Payload Too Large", R"({"error":"invalid_firmware_size"})");
+    case FirmwareUpdateResult::Busy:
+      return sendJson(request, "409 Conflict", R"({"error":"update_in_progress"})");
+    case FirmwareUpdateResult::Unsafe:
+      return sendJson(request, "409 Conflict", R"({"error":"select_off_and_stop"})");
+    case FirmwareUpdateResult::Interrupted:
+      return sendJson(request, "400 Bad Request", R"({"error":"upload_interrupted"})");
+    case FirmwareUpdateResult::InvalidImage:
+      return sendJson(request, "422 Unprocessable Entity", R"({"error":"invalid_firmware_image"})");
+    case FirmwareUpdateResult::WriteFailed:
+      return sendJson(request, "500 Internal Server Error", R"({"error":"flash_write_failed"})");
+  }
+  return ESP_FAIL;
+}
+
 esp_err_t handlePage(httpd_req_t *request)
 {
   httpd_resp_set_type(request, "text/html; charset=utf-8");
@@ -349,6 +425,8 @@ bool startHttpServer()
     {"/api/profiles", HTTP_GET, handleProfiles, nullptr},
     {"/api/profiles", HTTP_POST, handleSaveProfile, nullptr},
     {"/api/profiles/custom-enabled", HTTP_POST, handleCustomEnabled, nullptr},
+    {"/api/firmware", HTTP_GET, handleFirmwareStatus, nullptr},
+    {"/api/firmware", HTTP_POST, handleFirmwareUpload, nullptr},
   };
   for (const httpd_uri_t &route : routes) {
     if (httpd_register_uri_handler(server, &route) != ESP_OK) {
@@ -363,7 +441,13 @@ bool startHttpServer()
 void wifiTelemetryTask(void *)
 {
   vTaskDelay(pdMS_TO_TICKS(2000));
-  while (!startAccessPoint() || !startHttpServer()) {
+  while (true) {
+    if (startAccessPoint()) {
+      initializeFirmwareUpdates();
+      if (startHttpServer()) {
+        break;
+      }
+    }
     WiFi.mode(WIFI_OFF);
     vTaskDelay(pdMS_TO_TICKS(10000));
   }
@@ -372,9 +456,6 @@ void wifiTelemetryTask(void *)
   vTaskDelete(nullptr);
 }
 }
-
-void addLogMessage(const String &) {}
-void addLogMessage(const char *) {}
 
 void setupWifiTelemetry()
 {

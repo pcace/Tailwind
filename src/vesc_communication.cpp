@@ -7,8 +7,6 @@
 #include <esp_timer.h>
 #endif
 
-// WiFi Logging Integration
-#include "wifi_telemetry.h"
 
 // ESP32 FreeRTOS Includes für Task-Funktionen
 #ifdef ESP32
@@ -63,7 +61,6 @@ void update_vesc_data() {
     connection_lost = false;
 #endif
     const unsigned long received_at = millis();
-    last_vesc_data_time = received_at;
     
     // Calculate speed from eRPM (CORRECTED FOR Q100C NABENMOTOR!)
     float erpm = vescUart.data.rpm;
@@ -157,7 +154,6 @@ void update_vesc_data() {
 #ifndef TAILWIND_USB_LOGGING
     if (!connection_lost) {
       Serial.println("WARNING: VESC connection lost!");
-      addLogMessage("WARNING: VESC connection lost!");
       connection_lost = true;
     }
 #endif
@@ -177,7 +173,6 @@ void update_battery_status() {
 #ifndef TAILWIND_USB_LOGGING
       Serial.printf("CRITICAL: Battery critically low! Voltage: %.1fV (%.1f%%) - Fast blinking!\n", 
                    battery_voltage, battery_percentage);
-      addLogMessage("CRITICAL: Battery critically low! " + String(battery_percentage, 0) + "% (" + String(battery_voltage, 1) + "V)");
 #endif
     }
   } else if (battery_percentage <= BATTERY_LOW_THRESHOLD) {
@@ -188,7 +183,6 @@ void update_battery_status() {
 #ifndef TAILWIND_USB_LOGGING
       Serial.printf("WARNING: Low battery! Voltage: %.1fV (%.1f%%)\n", 
                    battery_voltage, battery_percentage);
-      addLogMessage("WARNING: Battery low! " + String(battery_percentage, 0) + "% (" + String(battery_voltage, 1) + "V)");
 #endif
     } else if (battery_critical) {
       // Battery recovered from critical to low
@@ -196,7 +190,6 @@ void update_battery_status() {
 #ifndef TAILWIND_USB_LOGGING
       Serial.printf("INFO: Battery recovered from critical to low. Voltage: %.1fV (%.1f%%)\n", 
                    battery_voltage, battery_percentage);
-      addLogMessage("INFO: Battery recovered from critical to low. " + String(battery_percentage, 0) + "% (" + String(battery_voltage, 1) + "V)");
 #endif
     }
   } else {

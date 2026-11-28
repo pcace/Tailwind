@@ -1,16 +1,10 @@
-the charging port (2018 Ampler Curt) has 6 PIns:
+# Original Ampler Curt charging port
 
-- 2 High Voltage charging pins, directly connected to the Battery BMS.
-- GND and +5 Volt directly to Ampler Daughterboard (see readme.md in Ampler Controller BAC500)
-- RX and TX to the BAC500 Esc. possibly for maintenance / support / reprogramming (?) see BAC500 for datasheets
+The 2018 Curt notes describe a six-contact charging connector. They record two battery-voltage charging contacts that go to the battery BMS, ground and 5 V to the [Ampler daughterboard](../Ampler%20Controller%20BAC500/Readme.md), and two communication leads to the BAC500.
 
+| Lead color | BAC500 connector pin | Recorded assignment |
+| --- | --- | --- |
+| Blue | 20 | RS-485 TX |
+| Yellow | 19 | RS-485 RX |
 
-Pins from the charging port to BEC500: 
-
-BLUE        PIN20   RS485-TX
-YELLOW      PIN19   RS485-RX
-
-
-STECKER zum AN AUS SCHALTER:
-gehen nur auf das ampler daugther board
-
+The original notes suggest a possible service purpose for the communication leads. The power-switch connector went only to the Ampler daughterboard. These observations refer to the original controller and are separate from the [retrofit wiring](../Wiring.md).

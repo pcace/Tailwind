@@ -1,32 +1,9 @@
 /*
-  Name:    vesc_bridge.cpp - ESP32 VESC Bridge Mode
-  Created: 2025
-  Author:  Johannes Lee-Frölich
-  
-  Description: 
-  Transparent bridge mode that allows direct access to VESC controller
-  through ESP32's USB Serial connection. This enables remote access to
-  VESC Tool when physical access to the controller is not possible.
-  
-  Features:
-  - Bidirectional data forwarding between USB Serial and VESC UART
-  - Maintains original VESC communication protocol
-  - Compatible with VESC Tool software
-  - Minimal overhead for maximum compatibility
-  - LED status indication
-  
-  Based on: https://github.com/A-Emile/VescBLEBridge concept
-  
-  Hardware:
-  - ESP32 DevKit v1
-  - VESC connection via Hardware UART2 (GPIO16=RX, GPIO17=TX)
-  - Built-in LED for status indication (GPIO2)
-  
-  Usage:
-  1. Set vesc_bridge_mode = true in config.cpp
-  2. Upload firmware to ESP32
-  3. Connect to ESP32 via USB Serial (115200 baud)
-  4. Use VESC Tool with Serial connection pointing to ESP32's COM port
+  Serial passthrough between the ESP32 USB port and the VESC UART
+  Author: Johannes Lee-Frölich
+
+  Serial bridge transport inspired by A-Emile.
+  See _documentation/Diagnostics.md for setup.
 */
 
 #include <Arduino.h>
