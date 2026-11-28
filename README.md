@@ -14,7 +14,16 @@ pio device monitor -b 115200
 
 Keep the pedals unloaded at startup so the ESP32 can calibrate the torque zero. Join Wi-Fi **Tailwind** with password `tailwind` and open [the dashboard](http://192.168.4.1).
 
-Once the ESP32 has the two-slot layout from the USB installation, the dashboard accepts [firmware updates over Wi-Fi](./_documentation/Diagnostics.md#firmware-updates-over-wi-fi). The older single-slot layout requires a one-time USB upload with the new partition table.
+## How to upgrade firmware
+
+The old single-slot layout needs one USB upload from the build instructions above. After that, use Wi-Fi for upgrades.
+
+1. Run `pio run -e esp32doit-devkit-v1` to build `.pio/build/esp32doit-devkit-v1/firmware.bin`.
+2. Stop the bicycle and leave the pedals unloaded. Join **Tailwind**, open [the dashboard](http://192.168.4.1), and select **Aus**.
+3. Under **Firmware-Update**, choose `firmware.bin`, enter the device's update key, and start the upload.
+4. Keep the ESP32 powered until it restarts. Rejoin **Tailwind** if needed and check that **Standard** is active.
+
+For this bike, the update key is saved locally as `.git/tailwind-ota-key.txt`. In a linked worktree, find the shared Git directory with `git rev-parse --git-common-dir`. To recover the key over USB or troubleshoot an update, see [firmware diagnostics](./_documentation/Diagnostics.md#firmware-updates-over-wi-fi).
 
 ## Ride modes
 
