@@ -26,15 +26,27 @@ float SPEED_POINTS_KMH[NUM_SPEED_POINTS] = {0, 5, 10, 15, 20, 30, 40};
 // Profile order matches AssistMode and the web API mode IDs.
 AssistProfile AVAILABLE_PROFILES[] = {
 
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    {"Urban 8 A",
+     "Urban with an 8 A launch limit",
+#else
     {"Urban",
      "City riding with steadier assist at speed",
+#endif
      false,
      {6, 4, 3, 3.5, 4.5, 6.5, 8.5}},
 
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    {"Urban 15 A",
+     "Urban with a 15 A launch limit",
+     false,
+     {}}, // Both test modes use the Urban speed curve.
+#else
     {"Max",
      "Full available assist after pedal detection",
      true,
      {}}, // Max uses the power ceiling instead of a speed curve.
+#endif
 
     {"Aus",
      "Motor assistance off",

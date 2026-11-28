@@ -36,6 +36,9 @@
 #include <VescUart.h>
 #include "boot_diagnostics.h"
 #include "tailwind_controller.h"
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+#include "urban_launch_test.h"
+#endif
 #ifdef TAILWIND_USB_LOGGING
 #include "ride_trace.h"
 #include <esp_timer.h>
@@ -176,7 +179,11 @@ void sensorTask(void *pvParameters)
     // 6. Calculate assist power with current speed
     current_speed_kmh = current_speed;
     vesc_data_valid = speed_valid;
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    calculate_urban_launch_test_assist(current_speed, speed_valid);
+#else
     calculate_assist_power();
+#endif
 
     // 7. Motor status and safety checks
     update_motor_status();
@@ -209,6 +216,11 @@ void sensorTask(void *pvParameters)
       sharedMotorCommand.target_current = commanded_current;
       sharedMotorCommand.command_ready = true;
       sharedMotorCommand.timestamp = millis();
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+      sharedMotorCommand.pedal_forward = pedal_direction > 0;
+      sharedMotorCommand.pedal_released = pedal_direction < 0 ||
+                                          millis() - last_pedal_activity >= PEDAL_TIMEOUT_MS;
+#endif
 #ifdef TAILWIND_USB_LOGGING
       sharedMotorCommand.trace_sensor_seq = sensor_seq;
       sensor_ms = sharedMotorCommand.timestamp;
@@ -246,6 +258,9 @@ void vescTask(void *pvParameters)
 
   Serial.println("VESC Task started on Core 1");
 
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+  UrbanLaunchDispatch launch_dispatch;
+#endif
 #ifndef TAILWIND_USB_LOGGING
   unsigned long last_status = 0;
 #endif
@@ -269,6 +284,24 @@ void vescTask(void *pvParameters)
     // 1. Query VESC data (speed, telemetry) - BLOCKING operation
     update_vesc_data(); // This can take 50ms without affecting Core 0!
 
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    SharedMotorCommand command{};
+    if (xSemaphoreTake(motorCommandSemaphore, pdMS_TO_TICKS(10)) == pdTRUE) {
+      command = sharedMotorCommand;
+      sharedMotorCommand.command_ready = false;
+      xSemaphoreGive(motorCommandSemaphore);
+    }
+    const uint32_t now = millis();
+    const bool command_fresh = command.command_ready && now - command.timestamp <= 100u;
+    const float current = launch_dispatch.next(now, urbanLaunchVescSample, command_fresh,
+                                                command.pedal_forward, command.pedal_released,
+                                                command.target_current);
+    const int64_t write_start = esp_timer_get_time();
+    vescUart.setCurrent(current);
+    traceRideCommand({command_fresh ? command.trace_sensor_seq : UINT32_MAX,
+                      command_fresh ? static_cast<uint32_t>(command.timestamp) : now,
+                      current, static_cast<uint32_t>(esp_timer_get_time() - write_start)});
+#else
 #ifdef TAILWIND_USB_LOGGING
     RideCommandSample sent{};
     bool dispatched = false;
@@ -298,6 +331,7 @@ void vescTask(void *pvParameters)
     if (dispatched) {
       traceRideCommand(sent);
     }
+#endif
 #endif
     update_battery_led();
 
@@ -336,6 +370,11 @@ void setup()
   }
   Serial.printf("Tailwind boot_id=%lu reset_reason=%d\n",
                 static_cast<unsigned long>(rideBootId()), rideResetReason());
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+  Serial.printf("Urban launch A/B: %s -> %s -> %s -> %s\n",
+                AVAILABLE_PROFILES[MODE_URBAN].name, AVAILABLE_PROFILES[MODE_MAX].name,
+                AVAILABLE_PROFILES[MODE_OFF].name, AVAILABLE_PROFILES[MODE_CUSTOM].name);
+#endif
   Serial.println("Starting Multi-Core Tailwind Controller (ESP32 DevKit v1)...");
 
   // =============================================================================

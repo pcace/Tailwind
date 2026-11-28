@@ -1,4 +1,8 @@
 #include "tailwind_controller.h"
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+#include "urban_launch_test.h"
+UrbanLaunchVescSample urbanLaunchVescSample{};
+#endif
 #include <VescUart.h>
 
 #ifdef TAILWIND_USB_LOGGING
@@ -74,6 +78,10 @@ void update_vesc_data() {
     
     // Plausibility check (E-bikes don't go over 50 km/h)
     const bool speed_data_valid = speed_kmh >= 0.0 && speed_kmh <= 50.0;
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    urbanLaunchVescSample = {static_cast<uint32_t>(millis()), speed_kmh, speed_data_valid && speed_kmh <= 45.0f,
+                             vescUart.data.error != 0};
+#endif
     if (!speed_data_valid) {
       speed_kmh = 0.0;
     }
@@ -129,6 +137,9 @@ void update_vesc_data() {
     
   } else {
     // VESC communication failed or timeout
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    urbanLaunchVescSample.valid = false;
+#endif
     vesc_data_valid = false;
     current_speed_kmh = 0.0;
     if (xSemaphoreTake(dataUpdateSemaphore, pdMS_TO_TICKS(5)) == pdTRUE) {

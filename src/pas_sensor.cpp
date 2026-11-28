@@ -130,6 +130,18 @@ void read_pas_sensors() {
   
   int direction_change = quadrature_table[old_state][new_state];
 
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+  const bool consecutive_forward = direction_change > 0 && pedal_direction > 0 &&
+                                   now - last_pulse_time < CADENCE_WINDOW_MS;
+  if (!consecutive_forward) {
+    current_cadence_rpm = 0.0;
+    current_cadence_rps = 0.0;
+    if (direction_change == 0) {
+      pedal_direction = 0;
+    }
+  }
+#endif
+
   // Start a new gesture after a pause, a forward edge or a skipped Hall state.
   if (direction_change >= 0 || now - last_pulse_time >= CADENCE_WINDOW_MS) {
     reverse_steps = 0;
@@ -144,7 +156,11 @@ void read_pas_sensors() {
     pedal_direction = direction_change;  // 1=forward, -1=backward
     
     // ENHANCED CONTINUOUS CADENCE CALCULATION at every step
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+    if (consecutive_forward) {
+#else
     if (pedal_direction > 0 && last_pulse_time > 0) {  // Only during forward movement
+#endif
       unsigned long step_interval = now - last_pulse_time;
         
       // Wider plausible range for better responsiveness

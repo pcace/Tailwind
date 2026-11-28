@@ -1,14 +1,14 @@
 #include "tailwind_controller.h"
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+#include "urban_launch_test.h"
+#endif
 
 // =============================================================================
 // SPEED-DEPENDENT ASSIST INTERPOLATION
 // =============================================================================
 
-void calculate_speed_dependent_assist() {
-  const int mode = current_mode;
+static void calculate_speed_dependent_assist(int mode, float speed_kmh, bool speed_valid) {
   const bool is_custom = mode == MODE_CUSTOM;
-  const bool speed_valid = vesc_data_valid;
-  const float speed_kmh = current_speed_kmh;
   if (is_custom && !speed_valid) {
     dynamic_assist_factor = 0.0f;
     return;
@@ -24,11 +24,13 @@ void calculate_speed_dependent_assist() {
     return;
   }
 
+#ifndef TAILWIND_URBAN_LAUNCH_TEST
   // Urban keeps the established rolling assist up to 5 km/h.
   if (mode == MODE_URBAN && speed_kmh <= SPEED_POINTS_KMH[1]) {
     dynamic_assist_factor = assist_at(1);
     return;
   }
+#endif
 
   if (speed_kmh >= SPEED_POINTS_KMH[NUM_SPEED_POINTS - 1]) {
     dynamic_assist_factor = assist_at(NUM_SPEED_POINTS - 1);
@@ -60,6 +62,10 @@ void calculate_speed_dependent_assist() {
   
   // Linear interpolation: y = y1 + t × (y2 - y1)
   dynamic_assist_factor = assist_low + interpolation_factor * (assist_high - assist_low);
+}
+
+void calculate_speed_dependent_assist() {
+  calculate_speed_dependent_assist(current_mode, current_speed_kmh, vesc_data_valid);
 }
 
 // =============================================================================
@@ -149,3 +155,24 @@ void calculate_assist_power() {
   }
 #endif
 }
+
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+void calculate_urban_launch_test_assist(float speed_kmh, bool speed_valid) {
+  if (current_mode != MODE_URBAN && current_mode != MODE_MAX) {
+    calculate_assist_power();
+    return;
+  }
+
+  human_power_watts = std::min<float>(filtered_torque * current_cadence_rps * 2.0f * PI, 500.0f);
+  calculate_speed_dependent_assist(MODE_URBAN, speed_kmh, speed_valid);
+  assist_power_watts = std::min<float>(dynamic_assist_factor * human_power_watts, MAX_MOTOR_POWER);
+
+  const float launch_limit = current_mode == MODE_URBAN ? 8.0f : MAX_MOTOR_CURRENT;
+  const float launch_current = std::max(0.0f, std::min(0.8f * filtered_torque, launch_limit));
+  const float wheel_rad_per_second = std::max(speed_kmh, 5.0f) / (3.6f * (WHEEL_DIAMETER_M / 2.0f));
+  const float rolling_current = std::max(0.0f, std::min<float>(
+      assist_power_watts / (MOTOR_CONSTANT_KT * wheel_rad_per_second), MAX_MOTOR_CURRENT));
+  const float blend = urbanLaunchBlend(speed_kmh, 2.0f, 8.0f);
+  target_current_amps = launch_current + blend * (rolling_current - launch_current);
+}
+#endif

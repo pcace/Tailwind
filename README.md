@@ -265,6 +265,14 @@ The converter produces `sensor.csv`, `commands.csv`, `vesc.csv`, and `boots.csv`
 
 For a comparison, capture a few starts from rest in Urban and Max Power. Match the sensor `seq` to `sensor_seq` in the UART command within the same boot, then look for rising motor current and eRPM in the VESC rows. Some sensor decisions are superseded before a UART dispatch. Motor-derived speed can read zero while the wheel freewheels. Phase current is measured by the VESC. Output torque and actual wheel speed while coasting require other measurements.
 
+### Urban launch comparison
+
+The `esp32-urban-launch-ab` test environment starts in **Urban 8 A** (mode 0). Each full backward pedal revolution advances through Urban 8 A → Urban 15 A → Aus → Custom. Urban 15 A takes the Max Power slot (mode 1) in this test build. Both Urban modes limit the rise in commanded current to **20 A/s** at low speed.
+
+Two valid forward PAS edges are required at launch. A reported VESC fault zeros the UART command. After a healthy reply, a pedal pause or reverse motion allows the next confirmed forward start. In this build, `S.commanded_a` is the current request before the ramp and `C.current_a` is the value sent to the VESC.
+
+Build the test image locally with `pio run -e esp32-urban-launch-ab`. Flashing is a separate step. This environment records over USB at **230400 baud, 8N1** with WiFi disabled.
+
 ## Legal Compliance
 
 **⚠️ Important Notice: This controller is NOT compliant with European e-bike regulations (EN 15194).**

@@ -127,6 +127,10 @@ struct SharedMotorCommand
   float target_current;
   bool command_ready;
   unsigned long timestamp;
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+  bool pedal_forward;
+  bool pedal_released;
+#endif
 #ifdef TAILWIND_USB_LOGGING
   uint32_t trace_sensor_seq;
 #endif
@@ -331,6 +335,9 @@ void update_battery_led();
 // Assist calculation
 void calculate_speed_dependent_assist();
 void calculate_assist_power();
+#ifdef TAILWIND_URBAN_LAUNCH_TEST
+void calculate_urban_launch_test_assist(float speed_kmh, bool speed_valid);
+#endif
 
 // Motor control
 void update_motor_status();
