@@ -6,9 +6,11 @@
 namespace {
 constexpr char preferences_namespace[] = "tailwind";
 constexpr char curve_key[] = "assist-curve";
+constexpr char custom_enabled_key[] = "use-custom";
 constexpr CustomAssistCurve default_curve{{60, 40, 30, 35, 45, 65, 85}};
 
 CustomAssistCurve active_curve = default_curve;
+bool custom_enabled = false;
 portMUX_TYPE curve_mux = portMUX_INITIALIZER_UNLOCKED;
 std::mutex persistence_mutex;
 
@@ -32,18 +34,29 @@ CustomAssistCurve getCustomAssistCurve() {
   return snapshot;
 }
 
+bool customAssistEnabled() {
+  portENTER_CRITICAL(&curve_mux);
+  const bool enabled = custom_enabled;
+  portEXIT_CRITICAL(&curve_mux);
+  return enabled;
+}
+
 void loadCustomAssistCurve() {
   const std::lock_guard<std::mutex> persistence_guard(persistence_mutex);
   Preferences preferences;
   CustomAssistCurve saved{};
-  if (preferences.begin(preferences_namespace, true) &&
-      preferences.isKey(curve_key) &&
+  uint8_t enabled = 0;
+  const bool opened = preferences.begin(preferences_namespace, true);
+  const bool curve_valid = opened && preferences.isKey(curve_key) &&
       preferences.getBytes(curve_key, saved.data(), saved.size()) == saved.size() &&
-      validCurve(saved)) {
-    publishCurve(saved);
-  } else {
-    publishCurve(default_curve);
-  }
+      validCurve(saved);
+  const bool enabled_valid = opened && preferences.isKey(custom_enabled_key) &&
+      preferences.getBytes(custom_enabled_key, &enabled, sizeof(enabled)) == sizeof(enabled);
+
+  portENTER_CRITICAL(&curve_mux);
+  active_curve = curve_valid ? saved : default_curve;
+  custom_enabled = enabled_valid && enabled == 1;
+  portEXIT_CRITICAL(&curve_mux);
 }
 
 bool saveCustomAssistCurve(const CustomAssistCurve &curve) {
@@ -64,5 +77,24 @@ bool saveCustomAssistCurve(const CustomAssistCurve &curve) {
   }
 
   publishCurve(curve);
+  return true;
+}
+
+bool setCustomAssistEnabled(bool enabled) {
+  const std::lock_guard<std::mutex> persistence_guard(persistence_mutex);
+  if (enabled == customAssistEnabled()) {
+    return true;
+  }
+
+  Preferences preferences;
+  const uint8_t value = enabled ? 1 : 0;
+  if (!preferences.begin(preferences_namespace) ||
+      preferences.putBytes(custom_enabled_key, &value, sizeof(value)) != sizeof(value)) {
+    return false;
+  }
+
+  portENTER_CRITICAL(&curve_mux);
+  custom_enabled = enabled;
+  portEXIT_CRITICAL(&curve_mux);
   return true;
 }

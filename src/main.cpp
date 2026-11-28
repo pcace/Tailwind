@@ -35,10 +35,8 @@
 #include <Arduino.h>
 #include <VescUart.h>
 #include "boot_diagnostics.h"
+#include "motor_dispatch.h"
 #include "tailwind_controller.h"
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-#include "urban_launch_test.h"
-#endif
 #ifdef TAILWIND_USB_LOGGING
 #include "ride_trace.h"
 #include <esp_timer.h>
@@ -133,38 +131,12 @@ void sensorTask(void *pvParameters)
     // 1. Read PAS sensors (interrupt-based, very fast)
     read_pas_sensors();
 
-    // Special PAS debug output when pedaling is detected
-    static float last_cadence = 0.0;
-    static unsigned long last_pas_debug = 0;
-
-    // Output PAS info when cadence changes significantly or periodically
-    if (abs(current_cadence_rpm - last_cadence) > 2.0 ||
-        (current_cadence_rpm > 0 && millis() - last_pas_debug > 1000))
-    {
-      if (current_cadence_rpm > 0)
-      {
-        // Serial.printf("[PAS] Pedaling detected! Cadence: %.1f RPM, Direction: %s, Position: %d\n",
-        //              current_cadence_rpm,
-        //              pedal_direction == 1 ? "FORWARD" : (pedal_direction == -1 ? "REVERSE" : "STOPPED"),
-        //              pos);
-        last_pas_debug = millis();
-        last_cadence = current_cadence_rpm;
-      }
-    }
-    else if (current_cadence_rpm == 0 && last_cadence > 0)
-    {
-      // Serial.println("[PAS] Pedaling stopped");
-      last_cadence = 0.0;
-    }
-
     // 2. Update cadence calculation
     update_cadence();
 
-    // 3. Read and filter torque sensor
-    update_torque();
-
-    // 4. Mode management (reverse pedaling detection)
+    // Apply mode changes before evaluating the torque history for this tick.
     update_mode_selection();
+    update_torque();
 
     // 5. Get current speed from VESC data (thread-safe)
     float current_speed = 0.0;
@@ -172,21 +144,19 @@ void sensorTask(void *pvParameters)
     if (xSemaphoreTake(dataUpdateSemaphore, pdMS_TO_TICKS(5)) == pdTRUE)
     {
       current_speed = sharedVescData.speed_kmh;
-      speed_valid = sharedVescData.data_valid;
+      speed_valid = sharedVescData.data_valid && sharedVescData.telemetry_valid &&
+                    sharedVescData.last_update != 0 &&
+                    millis() - sharedVescData.last_update <= MOTOR_TELEMETRY_MAX_AGE_MS;
       xSemaphoreGive(dataUpdateSemaphore);
     }
 
     // 6. Calculate assist power with current speed
     current_speed_kmh = current_speed;
     vesc_data_valid = speed_valid;
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-    calculate_urban_launch_test_assist(current_speed, speed_valid);
-#else
-    calculate_assist_power();
-#endif
+    calculate_assist_power(current_speed, speed_valid);
 
     // 7. Motor status and safety checks
-    update_motor_status();
+    update_motor_status(current_speed, speed_valid);
     const bool assist_enabled = motor_enabled;
     const float commanded_current = assist_enabled ? target_current_amps : 0.0f;
 
@@ -216,11 +186,9 @@ void sensorTask(void *pvParameters)
       sharedMotorCommand.target_current = commanded_current;
       sharedMotorCommand.command_ready = true;
       sharedMotorCommand.timestamp = millis();
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
       sharedMotorCommand.pedal_forward = pedal_direction > 0;
       sharedMotorCommand.pedal_released = pedal_direction < 0 ||
                                           millis() - last_pedal_activity >= PEDAL_TIMEOUT_MS;
-#endif
 #ifdef TAILWIND_USB_LOGGING
       sharedMotorCommand.trace_sensor_seq = sensor_seq;
       sensor_ms = sharedMotorCommand.timestamp;
@@ -258,9 +226,7 @@ void vescTask(void *pvParameters)
 
   Serial.println("VESC Task started on Core 1");
 
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-  UrbanLaunchDispatch launch_dispatch;
-#endif
+  MotorDispatch motor_dispatch;
 #ifndef TAILWIND_USB_LOGGING
   unsigned long last_status = 0;
 #endif
@@ -284,7 +250,6 @@ void vescTask(void *pvParameters)
     // 1. Query VESC data (speed, telemetry) - BLOCKING operation
     update_vesc_data(); // This can take 50ms without affecting Core 0!
 
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
     SharedMotorCommand command{};
     if (xSemaphoreTake(motorCommandSemaphore, pdMS_TO_TICKS(10)) == pdTRUE) {
       command = sharedMotorCommand;
@@ -293,45 +258,17 @@ void vescTask(void *pvParameters)
     }
     const uint32_t now = millis();
     const bool command_fresh = command.command_ready && now - command.timestamp <= 100u;
-    const float current = launch_dispatch.next(now, urbanLaunchVescSample, command_fresh,
-                                                command.pedal_forward, command.pedal_released,
-                                                command.target_current);
+    const float current = motor_dispatch.next(now, motorDispatchVescSample, command_fresh,
+                                              command.pedal_forward, command.pedal_released,
+                                              command.target_current);
+#ifdef TAILWIND_USB_LOGGING
     const int64_t write_start = esp_timer_get_time();
+#endif
     vescUart.setCurrent(current);
+#ifdef TAILWIND_USB_LOGGING
     traceRideCommand({command_fresh ? command.trace_sensor_seq : UINT32_MAX,
                       command_fresh ? static_cast<uint32_t>(command.timestamp) : now,
                       current, static_cast<uint32_t>(esp_timer_get_time() - write_start)});
-#else
-#ifdef TAILWIND_USB_LOGGING
-    RideCommandSample sent{};
-    bool dispatched = false;
-#endif
-    // 3. Send motor command if ready (thread-safe)
-    if (xSemaphoreTake(motorCommandSemaphore, pdMS_TO_TICKS(10)) == pdTRUE)
-    {
-      if (sharedMotorCommand.command_ready)
-      {
-        // Send command to VESC (BLOCKING operation)
-#ifdef TAILWIND_USB_LOGGING
-        const int64_t write_start = esp_timer_get_time();
-#endif
-        vescUart.setCurrent(sharedMotorCommand.target_current);
-#ifdef TAILWIND_USB_LOGGING
-        sent = {sharedMotorCommand.trace_sensor_seq, static_cast<uint32_t>(sharedMotorCommand.timestamp),
-                sharedMotorCommand.target_current,
-                static_cast<uint32_t>(esp_timer_get_time() - write_start)};
-        dispatched = true;
-#endif
-        sharedMotorCommand.command_ready = false;
-      }
-      xSemaphoreGive(motorCommandSemaphore);
-    }
-
-#ifdef TAILWIND_USB_LOGGING
-    if (dispatched) {
-      traceRideCommand(sent);
-    }
-#endif
 #endif
     update_battery_led();
 
@@ -370,11 +307,6 @@ void setup()
   }
   Serial.printf("Tailwind boot_id=%lu reset_reason=%d\n",
                 static_cast<unsigned long>(rideBootId()), rideResetReason());
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-  Serial.printf("Urban launch A/B: %s -> %s -> %s -> %s\n",
-                AVAILABLE_PROFILES[MODE_URBAN].name, AVAILABLE_PROFILES[MODE_MAX].name,
-                AVAILABLE_PROFILES[MODE_OFF].name, AVAILABLE_PROFILES[MODE_CUSTOM].name);
-#endif
   Serial.println("Starting Multi-Core Tailwind Controller (ESP32 DevKit v1)...");
 
   // =============================================================================

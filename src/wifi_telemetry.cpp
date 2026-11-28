@@ -89,8 +89,8 @@ esp_err_t handleStatus(httpd_req_t *request)
   const bool sensor_fresh = sensor.last_update != 0 && now - sensor.last_update < snapshot_expiry_ms;
   const bool vesc_fresh = vesc.telemetry_valid && vesc.last_update != 0 &&
                           now - vesc.last_update < snapshot_expiry_ms;
-  const bool mode_valid = sensor_fresh && sensor.current_mode >= MODE_URBAN &&
-                          sensor.current_mode <= MODE_CUSTOM;
+  const bool mode_valid = sensor_fresh && sensor.current_mode >= MODE_STANDARD &&
+                          sensor.current_mode <= MODE_OFF;
   const char *motor_enabled = mode_valid ? (sensor.motor_enabled ? "true" : "false") : "null";
 
   char response[640];
@@ -186,7 +186,7 @@ esp_err_t handleMode(httpd_req_t *request)
   if (!readBody(request, body, sizeof(body))) {
     return ESP_FAIL;
   }
-  if (std::memcmp(body, "mode=", 5) != 0 || body[5] < '0' + MODE_URBAN || body[5] > '0' + MODE_CUSTOM) {
+  if (std::memcmp(body, "mode=", 5) != 0 || body[5] < '0' + MODE_STANDARD || body[5] > '0' + MODE_OFF) {
     return sendJson(request, "400 Bad Request", R"({"error":"invalid_mode"})");
   }
 
@@ -222,18 +222,19 @@ esp_err_t handleProfiles(httpd_req_t *request)
 {
   const CustomAssistCurve curve = getCustomAssistCurve();
   const auto speeds = formatProfileArray([](size_t i) { return SPEED_POINTS_KMH[i]; });
-  const auto urban = formatProfileArray([](size_t i) {
-    return std::round(AVAILABLE_PROFILES[MODE_URBAN].profile[i] * 10.0f);
+  const auto standard = formatProfileArray([](size_t i) {
+    return std::round(AVAILABLE_PROFILES[MODE_STANDARD].profile[i] * 10.0f);
   });
   const auto custom = formatProfileArray([&curve](size_t i) { return curve[i]; });
 
   char response[640];
   const int length = std::snprintf(response, sizeof(response),
                                    "{\"speed_kmh\":[%s],\"urban_tenths\":[%s],\"custom_tenths\":[%s],"
-                                   "\"max_gain_tenths\":%u,\"max_power_w\":%.9g}",
-                                   speeds.text, urban.text, custom.text,
+                                   "\"max_gain_tenths\":%u,\"max_power_w\":%.9g,\"custom_enabled\":%s}",
+                                   speeds.text, standard.text, custom.text,
                                    static_cast<unsigned>(MAX_CUSTOM_GAIN_TENTHS),
-                                   static_cast<double>(MAX_MOTOR_POWER));
+                                   static_cast<double>(MAX_MOTOR_POWER),
+                                   customAssistEnabled() ? "true" : "false");
   if (length < 0 || static_cast<size_t>(length) >= sizeof(response)) {
     return sendJson(request, "500 Internal Server Error", R"({"error":"profiles_unavailable"})");
   }
@@ -292,6 +293,33 @@ esp_err_t handleSaveProfile(httpd_req_t *request)
   return sendJson(request, "200 OK", R"({"saved":true})");
 }
 
+esp_err_t handleCustomEnabled(httpd_req_t *request)
+{
+  if (!writeAuthorized(request)) {
+    return sendJson(request, "403 Forbidden", R"({"error":"forbidden"})");
+  }
+  if (!contentTypeMatches(request, form_content_type)) {
+    return sendJson(request, "415 Unsupported Media Type", R"({"error":"expected_urlencoded_setting"})");
+  }
+
+  char body[9];
+  if (request->content_len != sizeof(body)) {
+    return sendJson(request, "400 Bad Request", R"({"error":"invalid_setting"})");
+  }
+  if (!readBody(request, body, sizeof(body))) {
+    return ESP_FAIL;
+  }
+  if (std::memcmp(body, "enabled=", 8) != 0 || (body[8] != '0' && body[8] != '1')) {
+    return sendJson(request, "400 Bad Request", R"({"error":"invalid_setting"})");
+  }
+
+  const bool enabled = body[8] == '1';
+  if (!setCustomAssistEnabled(enabled)) {
+    return sendJson(request, "500 Internal Server Error", R"({"error":"storage_failed"})");
+  }
+  return sendJson(request, "200 OK", enabled ? R"({"custom_enabled":true})" : R"({"custom_enabled":false})");
+}
+
 esp_err_t handlePage(httpd_req_t *request)
 {
   httpd_resp_set_type(request, "text/html; charset=utf-8");
@@ -320,6 +348,7 @@ bool startHttpServer()
     {"/api/mode", HTTP_POST, handleMode, nullptr},
     {"/api/profiles", HTTP_GET, handleProfiles, nullptr},
     {"/api/profiles", HTTP_POST, handleSaveProfile, nullptr},
+    {"/api/profiles/custom-enabled", HTTP_POST, handleCustomEnabled, nullptr},
   };
   for (const httpd_uri_t &route : routes) {
     if (httpd_register_uri_handler(server, &route) != ESP_OK) {

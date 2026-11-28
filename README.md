@@ -69,18 +69,19 @@ The ESP32's dual-core processor is utilized for optimal performance:
 
 | Mode | API ID | GPIO4 LED flashes | Assistance |
 |------|--------|-------------------|------------|
-| Urban | `0` | 1 | Default at startup. Multiplies rider power using the speed curve below. |
-| Max Power | `1` | 2 | Requests up to 350 W of assistance once forward pedaling is confirmed, subject to the 15 A motor-current command limit and VESC limits. |
+| Standard | `0` | 1 | Startup mode. Uses the Urban speed curve or the saved Custom curve when selected in the web interface. |
+| Turbo | `1` | 2 | Requests up to 350 W with confirmed forward pedaling, subject to the 15 A motor-current command limit and VESC limits. |
 | Aus | `2` | 3 | Disables motor assistance. |
-| Custom | `3` | 4 | Multiplies rider power using the curve saved from the web interface. |
 
-Backpedal one full revolution (32 valid reverse sensor transitions) to advance through Urban → Max Power → Aus → Custom → Urban. Forward pedaling or a pause clears a partial revolution. Max Power turns on the GPIO2 status LED.
+Backpedal one full revolution (32 valid reverse sensor transitions) to advance through Standard → Turbo → Aus → Standard. Forward pedaling or a pause clears a partial revolution. Turbo turns on the GPIO2 status LED.
 
 | Speed (km/h) | 0 | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 |
 |--------------|---|---|----|----|----|----|----|----|----|
-| Urban multiplier | 6 | 4 | 3 | 3.5 | 4.5 | 5.5 | 6.5 | 7.5 | 8.5 |
+| Standard multiplier | 6 | 4 | 3 | 3.5 | 4.5 | 5.5 | 6.5 | 7.5 | 8.5 |
 
-Urban retains the previous launch behavior with a factor of 6 at 0 km/h and 4 while moving through 5 km/h. Above 5 km/h it interpolates between the configured points, giving the calculated values shown at 25 and 35 km/h. The multiplier stays at 8.5 above 40 km/h. The existing overspeed stop still applies when measured speed exceeds 45 km/h.
+Standard interpolates its multiplier between the configured speeds. Standard and Turbo start with 8 A and 15 A launch limits respectively and blend into their rolling calculations between 2 and 8 km/h. The commanded current rises at up to 20 A/s through 12 km/h and up to 80 A/s from 20 km/h. The VESC dispatcher checks pedal state, telemetry freshness, and faults before sending current.
+
+Both assisting modes use the left-crank torque sensor. The firmware takes the measured left load as it arrives and can reuse a measured sample 16 forward PAS steps later, half a crank revolution. The copy requires fresh forward pedal motion and a contiguous history. The raw torque threshold continues to control motor enable. The motor stops when measured speed exceeds 45 km/h.
 
 #### Sensor Integration
 
@@ -91,7 +92,7 @@ Urban retains the previous launch behavior with a factor of 6 at 0 km/h and 4 wh
 - Provides immediate assist activation/deactivation
 
 **Torque Sensor**
-- Analog strain gauge measurement
+- Analog measurement of left-crank torque
 - 12V supply via step-up converter
 - Real-time torque-based assist scaling
 - Natural riding feel with proportional assistance
@@ -215,11 +216,11 @@ The debug output shows:
 ### How to Access
 
 1. Join the local WiFi network `Tailwind` with the WPA2 password `tailwind`.
-2. Open [http://192.168.4.1](http://192.168.4.1) in your browser. The page shows live telemetry and lets you select Urban, Max Power, Aus, or Custom. The firmware starts in Urban and accepts reverse pedaling for mode selection.
+2. Open [http://192.168.4.1](http://192.168.4.1) in your browser. The page shows live telemetry and lets you select Standard, Turbo, or Aus. The firmware starts in Standard and accepts reverse pedaling for mode selection.
 
 ### Assist Profiles
 
-Select a curve from the profile menu. Custom can be edited by dragging the points or entering the multipliers directly. It starts with the Urban values at 0, 5, 10, 15, 20, 30, and 40 km/h and interpolates linearly between them. Each multiplier ranges from 0.0 to 10.0 in steps of 0.1. The saved curve persists on the ESP32 across power cycles. Choose the Custom ride mode to use the curve.
+Edit the Custom curve by dragging the points or entering the multipliers directly. The default curve uses the Standard values at 0, 5, 10, 15, 20, 30, and 40 km/h. Each multiplier ranges from 0.0 to 10.0 in steps of 0.1. Enable the Custom curve for Standard in the web interface. The saved curve and its selection persist across power cycles.
 
 ### Ride Recording
 
@@ -233,12 +234,13 @@ Starting a recording writes a ride record in the browser and uses the same statu
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/api/status` | JSON sample with mode, pedal data, commanded phase current, and VESC telemetry. Unavailable VESC values are `null`. |
+| GET | `/api/status` | JSON sample with mode, pedal data, the phase-current request, and VESC telemetry. Unavailable VESC values are `null`. |
 | POST | `/api/mode` | Queues a mode change and returns HTTP 202. The next status sample confirms the active mode. |
-| GET | `/api/profiles` | Returns curve speeds, Urban and saved Custom multipliers in tenths, and the Max Power ceiling. |
+| GET | `/api/profiles` | Returns curve speeds, factory and Custom multipliers in tenths, the Turbo power ceiling, and `custom_enabled`. |
 | POST | `/api/profiles` | Stores a Custom curve and returns HTTP 200. |
+| POST | `/api/profiles/custom-enabled` | Enables or disables the saved Custom curve for Standard. |
 
-For a mode change, send `mode=0` (Urban), `mode=1` (Max Power), `mode=2` (Aus), or `mode=3` (Custom) as `application/x-www-form-urlencoded`. To save a curve, send seven comma-separated integers from 0 to 100 as `text/plain`, for example `60,40,30,35,45,65,85` for the default values. Both writes use the fixed AP IP and the header `X-Tailwind-Request: 1`.
+For a mode change, send `mode=0` (Standard), `mode=1` (Turbo), or `mode=2` (Aus) as `application/x-www-form-urlencoded`. Use the same format to select the Standard curve with `enabled=1` (Custom) or `enabled=0` (factory). To save a curve, send seven comma-separated integers from 0 to 100 as `text/plain`, for example `60,40,30,35,45,65,85` for the default values. The writes use the fixed AP IP and the header `X-Tailwind-Request: 1`.
 
 In the status sample, `battery_a` comes from VESC input current and `motor_a` from motor phase current. `duty` is a fraction, so `0.5` means 50%. `watt_hours` and `watt_hours_charged` are cumulative VESC counters.
 
@@ -259,19 +261,11 @@ The converter produces `sensor.csv`, `commands.csv`, `vesc.csv`, and `boots.csv`
 
 | Record | Nominal rate | What to compare at launch |
 | --- | --- | --- |
-| Sensor | 100 Hz | PAS movement and direction, calibrated and measured ADC values, torque and cadence, rider power, assist multiplier, requested power, limited and gated current. |
+| Sensor | 100 Hz | PAS movement and direction, calibrated and measured ADC values, measured left torque (`torque_nm`), effective assist torque (`filtered_torque_nm`), cadence, and gated current request before the dispatch ramp. |
 | Command | Up to 20 Hz | Actual UART dispatch and the `sensor_seq` of the command that the VESC task picked up. The VESC protocol's current command has no acknowledgment. |
 | VESC | About 10 Hz | Query duration and reply status, motor and battery current, eRPM, duty, voltage, energy counters and fault code. |
 
-For a comparison, capture a few starts from rest in Urban and Max Power. Match the sensor `seq` to `sensor_seq` in the UART command within the same boot, then look for rising motor current and eRPM in the VESC rows. Some sensor decisions are superseded before a UART dispatch. Motor-derived speed can read zero while the wheel freewheels. Phase current is measured by the VESC. Output torque and actual wheel speed while coasting require other measurements.
-
-### Urban launch comparison
-
-The `esp32-urban-launch-ab` test environment starts in **Urban 8 A** (mode 0). Each full backward pedal revolution advances through Urban 8 A → Urban 15 A → Aus → Custom. Urban 15 A takes the Max Power slot (mode 1) in this test build. Both Urban modes limit the rise in commanded current to **20 A/s** at low speed.
-
-Two valid forward PAS edges are required at launch. A reported VESC fault zeros the UART command. After a healthy reply, a pedal pause or reverse motion allows the next confirmed forward start. In this build, `S.commanded_a` is the current request before the ramp and `C.current_a` is the value sent to the VESC.
-
-Build the test image locally with `pio run -e esp32-urban-launch-ab`. Flashing is a separate step. This environment records over USB at **230400 baud, 8N1** with WiFi disabled.
+Capture a few starts from rest in Standard and Turbo. Match the sensor `seq` to `sensor_seq` in the UART command within the same boot, then look for rising motor current and eRPM in the VESC rows. Some sensor decisions are superseded before a UART dispatch. Motor-derived speed can read zero while the wheel freewheels. Phase current is measured by the VESC. Output torque and actual wheel speed while coasting require other measurements.
 
 ## Legal Compliance
 
@@ -285,7 +279,7 @@ This is an open-source project designed for:
 
 **Key differences from EU regulations:**
 - No 25 km/h speed limit enforcement
-- Configurable Urban assist curve with speed points through 40 km/h
+- Configurable Standard assist curve with speed points through 40 km/h
 - No automatic power limitation at legal speeds
 - Full user control over assist parameters
 

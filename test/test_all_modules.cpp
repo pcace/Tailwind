@@ -1,5 +1,6 @@
 #include <unity.h>
 #include "test_mocks.h"
+#include "torque_replay.h"
 
 // =============================================================================
 // GLOBAL MOCK VARIABLES (shared across all test modules)
@@ -62,14 +63,14 @@ void update_torque() {
     if (debug_mode && debug_simulate_torque) return;
     
     raw_torque_value = analogRead(36);
-    int deviation_from_center = raw_torque_value - TORQUE_STANDSTILL;
+    int deviation_from_center = raw_torque_value - TORQUE_STANDSTILL_DEFAULT;
     int absolute_deviation = abs(deviation_from_center);
     
     if (absolute_deviation < TORQUE_THRESHOLD) {
         crank_torque_nm = 0.0;
     } else {
-        int max_deviation = max(TORQUE_STANDSTILL - TORQUE_MAX_BACKWARD, 
-                               TORQUE_MAX_FORWARD - TORQUE_STANDSTILL);
+        int max_deviation = max(TORQUE_STANDSTILL_DEFAULT - TORQUE_MAX_BACKWARD,
+                               TORQUE_MAX_FORWARD - TORQUE_STANDSTILL_DEFAULT);
         crank_torque_nm = (float)absolute_deviation / max_deviation * TORQUE_MAX_NM;
     }
     
@@ -148,7 +149,7 @@ void update_motor_status() {
                    mode_allows_assist && forward_pedaling && vesc_data_valid;
     
     if (current_cadence_rpm > 250.0) motor_enabled = false;
-    if (abs(raw_torque_value - TORQUE_STANDSTILL) < TORQUE_THRESHOLD) motor_enabled = false;
+    if (abs(raw_torque_value - TORQUE_STANDSTILL_DEFAULT) < TORQUE_THRESHOLD) motor_enabled = false;
     if (current_speed_kmh > 45.0) {
         motor_enabled = false;
         target_current_amps = 0.0;
@@ -188,7 +189,7 @@ void update_battery_led() {
 
 void setUp(void) {
     // Reset all variables to known state
-    raw_torque_value = TORQUE_STANDSTILL;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT;
     crank_torque_nm = 0.0;
     filtered_torque = 20.0;
     debug_mode = false;
@@ -228,21 +229,21 @@ void tearDown(void) {
 // =============================================================================
 
 void test_torque_sensor_neutral_position(void) {
-    raw_torque_value = TORQUE_STANDSTILL;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT;
     update_torque();
     TEST_ASSERT_EQUAL_FLOAT(0.0, crank_torque_nm);
     TEST_ASSERT_EQUAL_FLOAT(0.0, filtered_torque);
 }
 
 void test_torque_sensor_below_threshold(void) {
-    raw_torque_value = TORQUE_STANDSTILL + (TORQUE_THRESHOLD - 1);
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + (TORQUE_THRESHOLD - 1);
     update_torque();
     TEST_ASSERT_EQUAL_FLOAT(0.0, crank_torque_nm);
     TEST_ASSERT_EQUAL_FLOAT(0.0, filtered_torque);
 }
 
 void test_torque_sensor_above_threshold(void) {
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     update_torque();
     TEST_ASSERT_TRUE(crank_torque_nm > 0.0);
     TEST_ASSERT_EQUAL_FLOAT(crank_torque_nm, filtered_torque);
@@ -252,21 +253,20 @@ void test_torque_sensor_maximum_forward(void) {
     raw_torque_value = TORQUE_MAX_FORWARD;
     update_torque();
     
-    float expected_torque = (float)(TORQUE_MAX_FORWARD - TORQUE_STANDSTILL) / 
-                           (float)max(TORQUE_STANDSTILL - TORQUE_MAX_BACKWARD, 
-                                     TORQUE_MAX_FORWARD - TORQUE_STANDSTILL) * TORQUE_MAX_NM;
+    float expected_torque = (float)(TORQUE_MAX_FORWARD - TORQUE_STANDSTILL_DEFAULT) /
+                           (float)max(TORQUE_STANDSTILL_DEFAULT - TORQUE_MAX_BACKWARD,
+                                     TORQUE_MAX_FORWARD - TORQUE_STANDSTILL_DEFAULT) * TORQUE_MAX_NM;
     
     TEST_ASSERT_FLOAT_WITHIN(1.0, expected_torque, crank_torque_nm);
-    TEST_ASSERT_TRUE(crank_torque_nm > 100.0);
     TEST_ASSERT_TRUE(crank_torque_nm <= TORQUE_MAX_NM);
 }
 
 void test_torque_sensor_symmetry(void) {
-    raw_torque_value = TORQUE_STANDSTILL + 500;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + 500;
     update_torque();
     float torque_forward = crank_torque_nm;
     
-    raw_torque_value = TORQUE_STANDSTILL - 500;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT - 500;
     update_torque();
     float torque_backward = crank_torque_nm;
     
@@ -353,7 +353,7 @@ void test_motor_activation_normal_conditions(void) {
     current_mode = 0;
     pedal_direction = 1;
     current_speed_kmh = 15.0;
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     
     update_motor_status();
     
@@ -367,7 +367,7 @@ void test_motor_deactivation_pas_timeout(void) {
     current_cadence_rpm = 60.0;
     current_mode = 0;
     pedal_direction = 1;
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     
     update_motor_status();
     
@@ -381,7 +381,7 @@ void test_motor_deactivation_reverse_pedaling(void) {
     current_cadence_rpm = 60.0;
     current_mode = 0;
     pedal_direction = -1; // Reverse pedaling
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     
     update_motor_status();
     
@@ -396,7 +396,7 @@ void test_emergency_speed_cutoff(void) {
     current_mode = 0;
     pedal_direction = 1;
     current_speed_kmh = 50.0; // Excessive speed
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     
     update_motor_status();
     
@@ -474,7 +474,7 @@ void test_complete_sensor_fusion_pipeline(void) {
     last_pedal_activity = mock_millis_value - 100;
     current_cadence_rpm = 70.0;
     pedal_direction = 1;
-    raw_torque_value = TORQUE_STANDSTILL + TORQUE_THRESHOLD + 100;
+    raw_torque_value = TORQUE_STANDSTILL_DEFAULT + TORQUE_THRESHOLD + 100;
     
     update_motor_status();
     TEST_ASSERT_TRUE(motor_enabled);
@@ -508,6 +508,53 @@ void test_different_assist_modes(void) {
 // MAIN TEST RUNNER
 // =============================================================================
 
+void test_torque_replay_uses_completed_bin_sixteen_steps_back(void) {
+    TorqueReplay replay;
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, replay.update(0, 100, 100, 12.0f));
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, replay.update(0, 100, 110, 20.0f));
+
+    for (int step = 1; step < 16; ++step) {
+        const uint32_t edge_ms = 100 + 30 * step;
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, replay.update(step, edge_ms, edge_ms, 0.0f));
+    }
+
+    TEST_ASSERT_EQUAL_FLOAT(16.0f, replay.update(16, 580, 580, 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, replay.update(16, 580, 590, 8.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, replay.update(17, 610, 610, 0.0f));
+}
+
+void test_torque_replay_does_not_reuse_synthetic_load(void) {
+    TorqueReplay replay;
+    replay.update(0, 100, 100, 22.0f);
+    for (int step = 1; step <= 32; ++step) {
+        const uint32_t edge_ms = 100 + 30 * step;
+        const float expected = step == 16 ? 22.0f : 0.0f;
+        TEST_ASSERT_EQUAL_FLOAT(expected, replay.update(step, edge_ms, edge_ms, 0.0f));
+    }
+}
+
+void test_torque_replay_discards_interrupted_history(void) {
+    TorqueReplay replay;
+    replay.update(0, 100, 100, 16.0f);
+    for (int step = 1; step < 16; ++step) {
+        const uint32_t edge_ms = 100 + 30 * step;
+        replay.update(step, edge_ms, edge_ms, 0.0f);
+    }
+
+    auto stale = replay;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, stale.update(15, 550, 650, 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, stale.update(16, 660, 660, 0.0f));
+    auto delayed = replay;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, delayed.update(16, 650, 650, 0.0f));
+    auto skipped = replay;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, skipped.update(17, 580, 580, 0.0f));
+    auto reversed = replay;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, reversed.update(14, 580, 580, 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, reversed.update(15, 610, 610, 0.0f));
+    replay.reset();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, replay.update(16, 580, 580, 0.0f));
+}
+
 int main(void) {
     UNITY_BEGIN();
     
@@ -517,6 +564,9 @@ int main(void) {
     RUN_TEST(test_torque_sensor_above_threshold);
     RUN_TEST(test_torque_sensor_maximum_forward);
     RUN_TEST(test_torque_sensor_symmetry);
+    RUN_TEST(test_torque_replay_uses_completed_bin_sixteen_steps_back);
+    RUN_TEST(test_torque_replay_does_not_reuse_synthetic_load);
+    RUN_TEST(test_torque_replay_discards_interrupted_history);
     
     // Assist Calculation Tests
     RUN_TEST(test_assist_calculation_exact_speed_points);

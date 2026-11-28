@@ -1,8 +1,5 @@
 #include "tailwind_controller.h"
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-#include "urban_launch_test.h"
-UrbanLaunchVescSample urbanLaunchVescSample{};
-#endif
+#include "motor_dispatch.h"
 #include <VescUart.h>
 
 #ifdef TAILWIND_USB_LOGGING
@@ -21,6 +18,7 @@ UrbanLaunchVescSample urbanLaunchVescSample{};
 
 // External VESC UART instance (created in main.cpp)
 extern VescUart vescUart;
+MotorDispatchVescSample motorDispatchVescSample{};
 
 // =============================================================================
 // VESC DATA QUERY (Speed) - Optimized for Multi-Core
@@ -56,11 +54,16 @@ void update_vesc_data() {
   }
 #ifdef TAILWIND_USB_LOGGING
   const auto query_us = static_cast<uint32_t>(esp_timer_get_time() - query_started_us);
+#else
+  static bool connection_lost = false;
 #endif
   
   if (vesc_success) {
-    // Successful data query
-    last_vesc_data_time = now;
+#ifndef TAILWIND_USB_LOGGING
+    connection_lost = false;
+#endif
+    const unsigned long received_at = millis();
+    last_vesc_data_time = received_at;
     
     // Calculate speed from eRPM (CORRECTED FOR Q100C NABENMOTOR!)
     float erpm = vescUart.data.rpm;
@@ -69,7 +72,7 @@ void update_vesc_data() {
     // Q100C is a geared hub motor: eRPM → rotor RPM → wheel RPM → speed
     // The gear ratio is INSIDE the motor hub, reducing rotor speed to wheel speed
     float rotor_rpm = erpm / pole_pairs;           // Rotor RPM (high speed)
-    current_motor_rpm = rotor_rpm;                 // Store rotor RPM for power calculation
+    current_motor_rpm = rotor_rpm;
     float wheel_rpm = rotor_rpm / MOTOR_GEAR_RATIO; // Wheel RPM (low speed, after gear reduction)
     float wheel_circumference_m = PI * WHEEL_DIAMETER_M;
     
@@ -78,10 +81,8 @@ void update_vesc_data() {
     
     // Plausibility check (E-bikes don't go over 50 km/h)
     const bool speed_data_valid = speed_kmh >= 0.0 && speed_kmh <= 50.0;
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-    urbanLaunchVescSample = {static_cast<uint32_t>(millis()), speed_kmh, speed_data_valid && speed_kmh <= 45.0f,
-                             vescUart.data.error != 0};
-#endif
+    motorDispatchVescSample = {static_cast<uint32_t>(received_at), speed_kmh,
+                               speed_data_valid && speed_kmh <= 45.0f, vescUart.data.error != 0};
     if (!speed_data_valid) {
       speed_kmh = 0.0;
     }
@@ -121,7 +122,7 @@ void update_vesc_data() {
       sharedVescData.amp_hours = vescUart.data.ampHours;
       sharedVescData.watt_hours = vescUart.data.wattHours;
       sharedVescData.watt_hours_charged = vescUart.data.wattHoursCharged;
-      sharedVescData.last_update = millis();
+      sharedVescData.last_update = received_at;
       xSemaphoreGive(dataUpdateSemaphore);
     }
 
@@ -137,9 +138,7 @@ void update_vesc_data() {
     
   } else {
     // VESC communication failed or timeout
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-    urbanLaunchVescSample.valid = false;
-#endif
+    motorDispatchVescSample.valid = false;
     vesc_data_valid = false;
     current_speed_kmh = 0.0;
     if (xSemaphoreTake(dataUpdateSemaphore, pdMS_TO_TICKS(5)) == pdTRUE) {
@@ -155,24 +154,13 @@ void update_vesc_data() {
     traceRideVesc(sample);
 #endif
     
-    // Connection lost handling
-    static unsigned long connection_lost_time = 0;
-    if (connection_lost_time == 0) {
-      connection_lost_time = now;
 #ifndef TAILWIND_USB_LOGGING
+    if (!connection_lost) {
       Serial.println("WARNING: VESC connection lost!");
       addLogMessage("WARNING: VESC connection lost!");
-#endif
+      connection_lost = true;
     }
-    
-    // After 5 seconds without connection, go to safe mode
-    if (now - connection_lost_time > 5000) {
-      motor_enabled = false;
-#ifndef TAILWIND_USB_LOGGING
-      addLogMessage("SAFETY: Motor disabled - VESC connection failed");
-      // Serial.println("SAFETY: Motor disabled due to VESC connection loss");
 #endif
-    }
   }
 }
 

@@ -19,7 +19,7 @@ void update_mode_selection() {
     reverse_steps -= MODE_SWITCH_STEPS;
     ++current_mode;
     if (current_mode >= NUM_ACTIVE_PROFILES) {
-      current_mode = MODE_URBAN;
+      current_mode = MODE_STANDARD;
     }
 
     Serial.printf("MODE CHANGED: %d (Reverse steps: %d)\n", current_mode, MODE_SWITCH_STEPS);
@@ -36,7 +36,7 @@ void update_mode_selection() {
   }
   
   // Set light according to mode
-  lightOn = LIGHT_MODES[current_mode];
+  lightOn = AVAILABLE_PROFILES[current_mode].hasLight;
   digitalWrite(LIGHT_PIN, lightOn ? HIGH : LOW);
 }
 

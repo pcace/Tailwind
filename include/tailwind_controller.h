@@ -21,7 +21,6 @@
 #define VOLTAGE_BATTERY 48.0   // Battery voltage [V] (48V 13S2P)
 #define MAX_MOTOR_POWER 350.0  // Q100C motor rated power [W]
 #define MAX_MOTOR_CURRENT 15.0 // Maximum motor current for Q100C [A]
-#define MIN_MOTOR_CURRENT 0.1  // Minimum motor current [A]
 
 // Battery monitoring configuration
 #define BATTERY_LOW_THRESHOLD 20.0          // Low battery threshold [%]
@@ -127,15 +126,11 @@ struct SharedMotorCommand
   float target_current;
   bool command_ready;
   unsigned long timestamp;
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
   bool pedal_forward;
   bool pedal_released;
-#endif
 #ifdef TAILWIND_USB_LOGGING
   uint32_t trace_sensor_seq;
 #endif
-  bool test_mode;
-  unsigned long test_end_time;
 };
 
 extern SharedSensorData sharedSensorData;
@@ -162,10 +157,9 @@ extern bool vesc_bridge_mode; // Enable VESC Bridge Mode (disables tailwind cont
 
 enum AssistMode
 {
-  MODE_URBAN = 0,
-  MODE_MAX,
-  MODE_OFF,
-  MODE_CUSTOM
+  MODE_STANDARD = 0,
+  MODE_TURBO,
+  MODE_OFF
 };
 
 constexpr uint8_t MAX_CUSTOM_GAIN_TENTHS = 100;
@@ -173,6 +167,8 @@ using CustomAssistCurve = std::array<uint8_t, NUM_SPEED_POINTS>;
 CustomAssistCurve getCustomAssistCurve();
 bool saveCustomAssistCurve(const CustomAssistCurve &curve);
 void loadCustomAssistCurve();
+bool customAssistEnabled();
+bool setCustomAssistEnabled(bool enabled);
 
 struct AssistProfile
 {
@@ -190,13 +186,6 @@ extern float SPEED_POINTS_KMH[NUM_SPEED_POINTS];
 
 // Number of currently active assist profiles (calculated at compile time)
 extern const int NUM_ACTIVE_PROFILES;
-
-// Assist factors for each mode [%] (dynamically sized based on active profiles)
-// [0] = Profile 1, [1] = Profile 2, etc. (based on NUM_ACTIVE_PROFILES)
-extern float ASSIST_PROFILES[][NUM_SPEED_POINTS];
-
-// Light modes per assist mode (dynamically sized)
-extern bool LIGHT_MODES[];
 
 // PAS sensor state variables
 extern int pos;             // Net pedal position
@@ -216,9 +205,9 @@ extern volatile unsigned long last_revolution_time; // Time of last full revolut
 // Sensor measurements
 extern float current_cadence_rpm; // Current cadence [RPM]
 extern float current_cadence_rps; // Current cadence [RPS]
-extern int raw_torque_value;      // Raw ADC value (0-1023)
-extern float crank_torque_nm;     // Torque [Nm]
-extern float filtered_torque;     // Filtered torque
+extern int raw_torque_value;      // Raw 12-bit ADC value
+extern float crank_torque_nm;     // Measured left-crank torque [Nm]
+extern float filtered_torque;     // Measured or replayed assist torque [Nm]
 
 // Torque sensor calibration variables
 extern int torque_standstill_calibrated; // Calibrated neutral position value
@@ -313,7 +302,6 @@ void tailwind_setup();
 void startup_battery_indicator(); // Show battery level at startup
 void indicate_mode_change(int mode); // Queue mode feedback on the battery LED
 bool update_mode_indicator();       // Advance the blink sequence without blocking
-void initializeAssistProfiles();  // Initialize assist profiles from active configuration
 
 // Sensor functions
 void read_pas_sensors();
@@ -333,15 +321,10 @@ void update_battery_status();
 void update_battery_led();
 
 // Assist calculation
-void calculate_speed_dependent_assist();
-void calculate_assist_power();
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-void calculate_urban_launch_test_assist(float speed_kmh, bool speed_valid);
-#endif
+void calculate_assist_power(float speed_kmh, bool speed_valid);
 
 // Motor control
-void update_motor_status();
-void send_motor_command();
+void update_motor_status(float speed_kmh, bool speed_valid);
 
 // Mode management
 void update_mode_selection();

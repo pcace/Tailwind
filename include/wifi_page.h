@@ -27,7 +27,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:.85rem; padding:1rem; }
     .speed { display:block; font-variant-numeric:tabular-nums; font-size:clamp(2.5rem,12vw,4.25rem); line-height:1.13; font-weight:650; }
     .speed small { font-size:1.05rem; color:var(--muted); font-weight:400; }
-    .modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.5rem; margin-top:.8rem; }
+    .modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.5rem; margin-top:.8rem; }
     button { min-height:2.75rem; padding:.5rem .85rem; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:.55rem; font:inherit; cursor:pointer; }
     .modes button { padding-inline:.35rem; }
     button:disabled { opacity:.6; cursor:default; }
@@ -39,6 +39,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     #mode-message,#record-message,#storage-message,#profile-message { margin-top:.5rem; }
     #profile-view,#curve-inputs input { width:100%; min-height:2.75rem; padding:.4rem .55rem; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:.55rem; }
     #profile-view { width:auto; }
+    .profile-toggle { display:flex; align-items:center; gap:.5rem; margin-top:.7rem; }
     #profile-chart { display:block; width:100%; height:13rem; margin-top:.7rem; }
     #profile-chart.editing { touch-action:none; cursor:ns-resize; }
     #curve-inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(4rem,1fr)); gap:.5rem; margin:.7rem 0; }
@@ -63,10 +64,9 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
       <output class="speed"><span id="speed">–</span> <small>km/h</small></output>
       <p id="motor-state" class="subtle">Motorstatus unbekannt</p>
       <div class="modes" role="group" aria-label="Unterstützungsmodus">
-        <button type="button" data-mode="0" aria-pressed="false" disabled>Urban</button>
-        <button type="button" data-mode="1" aria-pressed="false" disabled>Max Power</button>
+        <button type="button" data-mode="0" aria-pressed="false" disabled>Standard</button>
+        <button type="button" data-mode="1" aria-pressed="false" disabled>Turbo</button>
         <button type="button" data-mode="2" aria-pressed="false" disabled>Aus</button>
-        <button type="button" data-mode="3" aria-pressed="false" disabled>Custom</button>
       </div>
       <p id="mode-message" class="subtle" role="status" hidden></p>
     </div>
@@ -89,12 +89,16 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
       <div class="bar">
         <label for="profile-view">Profil in der Vorschau</label>
         <select id="profile-view" disabled>
-          <option value="urban">Urban</option>
-          <option value="max">Max Power</option>
+          <option value="standard">Standard-Grundkurve</option>
+          <option value="turbo">Turbo</option>
           <option value="custom">Custom</option>
         </select>
       </div>
       <div id="profile-content" hidden>
+        <label class="profile-toggle">
+          <input id="custom-enabled" type="checkbox" disabled>
+          Custom-Kurve für Standard verwenden
+        </label>
         <canvas id="profile-chart" role="img" aria-describedby="profile-description"></canvas>
         <p id="profile-description" class="subtle"></p>
         <div id="curve-editor" hidden>
@@ -116,7 +120,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
   'use strict';
   const $ = id => document.getElementById(id);
   const modeButtons = [...document.querySelectorAll('[data-mode]')];
-  const modeNames = ['Urban', 'Max Power', 'Aus', 'Custom'];
+  const modeNames = ['Standard', 'Turbo', 'Aus'];
   const labels = [
     ['rider_w', 'Fahrerleistung', 'W', 0],
     ['cadence_rpm', 'Trittfrequenz', 'U/min', 0],
@@ -257,10 +261,11 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
 
   const profileSelect = $('profile-view');
   const profileChart = $('profile-chart');
+  const customEnabled = $('custom-enabled');
   const curveInputs = [];
   let profiles;
   let customDraft;
-  let profileSaving = false;
+  let profileBusy = false;
   let drag;
 
   function chartGeometry() {
@@ -279,14 +284,14 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     ctx.scale(scale, scale);
     const theme = getComputedStyle(profileChart);
     const color = token => theme.getPropertyValue(token).trim();
-    const max = profileSelect.value === 'max';
-    const urban = profileSelect.value === 'urban';
-    const yMax = max ? profiles.max_power_w : profiles.max_gain_tenths;
+    const turbo = profileSelect.value === 'turbo';
+    const standard = profileSelect.value === 'standard';
+    const yMax = turbo ? profiles.max_power_w : profiles.max_gain_tenths;
     const speeds = profiles.speed_kmh;
     const x = speed => left + width * speed / speeds[speeds.length - 1];
     const y = value => top + height * (1 - value / yMax);
     const ticks = [];
-    for (let value = 0; value < yMax; value += max ? 100 : 20) ticks.push(value);
+    for (let value = 0; value < yMax; value += turbo ? 100 : 20) ticks.push(value);
     ticks.push(yMax);
     ctx.font = '12px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
@@ -294,7 +299,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     ctx.fillStyle = color('--muted');
     ctx.strokeStyle = color('--line');
     for (const tick of ticks) {
-      ctx.fillText(number(max ? tick : tick / 10, 1) + (max ? ' W' : '×'), left - 6, y(tick));
+      ctx.fillText(number(turbo ? tick : tick / 10, 1) + (turbo ? ' W' : '×'), left - 6, y(tick));
       ctx.beginPath();
       ctx.moveTo(left, y(tick));
       ctx.lineTo(left + width, y(tick));
@@ -303,8 +308,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     ctx.textAlign = 'center';
     for (const speed of speeds) ctx.fillText(String(speed), x(speed), top + height + 12);
     ctx.fillText('Tempo (km/h)', left + width / 2, bounds.height - 8);
-    const values = max ? speeds.map(() => yMax) : urban ? profiles.urban_tenths.slice() : customDraft;
-    if (urban) values[0] = values[1]; // At any positive speed through 5 km/h, Urban uses its 5 km/h gain.
+    const values = turbo ? speeds.map(() => yMax) : standard ? profiles.urban_tenths : customDraft;
     ctx.strokeStyle = color('--accent');
     ctx.fillStyle = color('--accent');
     ctx.lineWidth = 2.5;
@@ -314,20 +318,10 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
       else ctx.lineTo(x(speed), y(values[index]));
     });
     ctx.stroke();
-    if (!max) {
+    if (!turbo) {
       speeds.forEach((speed, index) => {
-        const isOpenStart = urban && index === 0;
         ctx.beginPath();
         ctx.arc(x(speed), y(values[index]), 3.5, 0, 2 * Math.PI);
-        if (isOpenStart) {
-          ctx.save();
-          ctx.fillStyle = color('--panel');
-          ctx.fill();
-          ctx.restore();
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(x(speed), y(profiles.urban_tenths[0]), 3.5, 0, 2 * Math.PI);
-        }
         ctx.fill();
       });
     }
@@ -337,16 +331,16 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     if (!profiles) return;
     const custom = profileSelect.value === 'custom';
     $('curve-editor').hidden = !custom;
-    $('profile-message').hidden = !custom;
-    profileChart.classList.toggle('editing', custom && !profileSaving);
+    customEnabled.disabled = profileBusy;
+    profileChart.classList.toggle('editing', custom && !profileBusy);
     profileChart.setAttribute('aria-label', 'Unterstützungskurve für ' + profileSelect.selectedOptions[0].text);
     $('profile-description').textContent = custom
-      ? 'Faktoren zwischen ' + number(0, 1) + '× und ' + number(profiles.max_gain_tenths / 10, 1) + '×. Ziehe einen Kurvenpunkt oder ändere seinen Zahlenwert.'
-      : profileSelect.value === 'max'
-        ? 'Max Power fordert beim Vorwärtstreten bis zu ' + profiles.max_power_w + ' W an. Der VESC begrenzt die verfügbare Leistung.'
-        : 'Urban nutzt bei 0 km/h ' + number(profiles.urban_tenths[0] / 10, 1) + '× und beim Rollen bis ' + profiles.speed_kmh[1] + ' km/h ' + number(profiles.urban_tenths[1] / 10, 1) + '× Fahrerleistung.';
-    for (const input of curveInputs) input.disabled = profileSaving;
-    $('save-profile').disabled = profileSaving || !customDraft.some((value, index) => value !== profiles.custom_tenths[index]);
+      ? 'Ziehe einen Kurvenpunkt oder ändere seinen Zahlenwert. Die gespeicherte Kurve gilt für Standard, wenn Custom aktiviert ist.'
+      : profileSelect.value === 'turbo'
+        ? 'Turbo fordert beim Vorwärtstreten bis zu ' + profiles.max_power_w + ' W an. Der VESC begrenzt die verfügbare Leistung.'
+        : 'Multiplikator der Fahrerleistung beim Rollen. Beim Anfahren wirkt das Pedaldrehmoment direkt auf die Stromvorgabe.';
+    for (const input of curveInputs) input.disabled = profileBusy;
+    $('save-profile').disabled = profileBusy || !customDraft.some((value, index) => value !== profiles.custom_tenths[index]);
     drawProfile();
   }
 
@@ -367,7 +361,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
   }
 
   profileChart.addEventListener('pointerdown', event => {
-    if (profileSelect.value !== 'custom' || profileSaving || drag || event.button !== 0) return;
+    if (profileSelect.value !== 'custom' || profileBusy || drag || event.button !== 0) return;
     const {bounds, left, top, width, height} = chartGeometry();
     const localX = event.clientX - bounds.left - left;
     const localY = event.clientY - bounds.top - top;
@@ -401,10 +395,12 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
           !speeds.every((value, index) => Number.isFinite(value) && (!index || value > speeds[index - 1])) ||
           !Number.isInteger(max) || max <= 0 || max > 100 ||
           !Number.isFinite(data.max_power_w) || data.max_power_w <= 0 ||
+          typeof data.custom_enabled !== "boolean" ||
           !validGains(data.urban_tenths) || !validGains(data.custom_tenths)) {
         throw new Error('Profilwerte ungültig');
       }
       profiles = data;
+      customEnabled.checked = profiles.custom_enabled;
       customDraft = data.custom_tenths.slice();
       curveInputs.length = 0;
       $('curve-inputs').replaceChildren();
@@ -441,8 +437,33 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
   }
 
   $('reload-profiles').addEventListener('click', loadProfiles);
+  customEnabled.addEventListener('change', async () => {
+    const enabled = customEnabled.checked;
+    profileBusy = true;
+    drag = null;
+    $('profile-message').textContent = 'Speichere Kurvenauswahl …';
+    displayProfile();
+    try {
+      const status = await request('/api/profiles/custom-enabled', {
+        method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded', 'X-Tailwind-Request':'1'},
+        body:'enabled=' + (enabled ? '1' : '0')
+      });
+      if (status !== 200) throw new Error('Speichern nicht bestätigt');
+      profiles.custom_enabled = enabled;
+      $('profile-message').textContent = enabled
+        ? 'Standard verwendet die gespeicherte Custom-Kurve.'
+        : 'Standard verwendet die Grundkurve.';
+    } catch {
+      $('profile-message').textContent = 'Kurvenauswahl konnte nicht gespeichert werden.';
+    } finally {
+      customEnabled.checked = profiles.custom_enabled;
+      profileBusy = false;
+      displayProfile();
+    }
+  });
   $('save-profile').addEventListener('click', async () => {
-    profileSaving = true;
+    profileBusy = true;
     drag = null;
     $('profile-message').textContent = 'Speichere Custom auf dem ESP …';
     displayProfile();
@@ -458,7 +479,7 @@ const char webInterface[] PROGMEM = R"HTML(<!doctype html>
     } catch {
       $('profile-message').textContent = 'Speichern konnte nicht bestätigt werden.';
     } finally {
-      profileSaving = false;
+      profileBusy = false;
       displayProfile();
     }
   });

@@ -1,4 +1,5 @@
 #include "tailwind_controller.h"
+#include "torque_replay.h"
 
 // =============================================================================
 // TORQUE SENSOR CALIBRATION
@@ -74,12 +75,20 @@ bool is_torque_calibration_complete() {
 }
 
 // =============================================================================
-// TORQUE SENSOR EVALUATION (Absolute torque from calibrated center point)
+// LEFT CRANK TORQUE MEASUREMENT AND HALF-TURN REPLAY
 // =============================================================================
 
 void update_torque() {
+  static TorqueReplay replay;
+  static int previous_mode = MODE_OFF;
+  if (current_mode != previous_mode) {
+    replay.reset();
+    previous_mode = current_mode;
+  }
+
   // DEBUG MODE: Use simulated values instead of sensor data
   if (debug_mode && debug_simulate_torque) {
+    replay.reset();
     update_debug_simulation(); // Update debug simulation values
     
     crank_torque_nm = debug_torque_nm;
@@ -100,36 +109,26 @@ void update_torque() {
     return; // Skip real sensor processing
   }
   
-  // NORMAL MODE: Original sensor processing
-  // Read ADC value (0-4095 for 12-bit ADC on ESP32)
-  // ESP32 ADC measures 0-3.3V with 12-bit resolution
-  // Torque sensor with 3kΩ pull-down resistor for voltage divider
   raw_torque_value = analogRead(TORQUE_SENSOR_PIN);
   
-  // Calculate deviation from calibrated center point 
-  // Use the dynamically calibrated standstill value instead of fixed constant
-  int deviation_from_center = raw_torque_value - torque_standstill_calibrated;
-  
-  // Use ABSOLUTE VALUE - force intensity regardless of pedal position
-  int absolute_deviation = abs(deviation_from_center);
-  
-  // Check if deviation is above threshold
-  if (absolute_deviation < TORQUE_THRESHOLD) {
-    crank_torque_nm = 0.0;  // Below threshold = no meaningful torque
-  } else {
-    // Calculate maximum possible deviation from calibrated center
-    // Use calibrated standstill value for accurate calculation
-    int max_deviation = max(torque_standstill_calibrated - TORQUE_MAX_BACKWARD, 
-                           TORQUE_MAX_FORWARD - torque_standstill_calibrated);
-    
-    // Scale absolute deviation to 0-TORQUE_MAX_NM range
-    crank_torque_nm = (float)absolute_deviation / max_deviation * TORQUE_MAX_NM;
+  // The stand test identified a drop in ADC as load on the left pedal.
+  const int left_deviation = torque_standstill_calibrated - raw_torque_value;
+  crank_torque_nm = 0.0f;
+  if (left_deviation >= TORQUE_THRESHOLD) {
+    const int max_deviation = max(torque_standstill_calibrated - TORQUE_MAX_BACKWARD,
+                                  TORQUE_MAX_FORWARD - torque_standstill_calibrated);
+    crank_torque_nm = static_cast<float>(left_deviation) / max_deviation * TORQUE_MAX_NM;
+    if (crank_torque_nm > TORQUE_MAX_NM) {
+      crank_torque_nm = TORQUE_MAX_NM;
+    }
   }
-  
-  // Clamp to reasonable range (only positive values)
-  if (crank_torque_nm > TORQUE_MAX_NM) crank_torque_nm = TORQUE_MAX_NM;
-  if (crank_torque_nm < 0.0) crank_torque_nm = 0.0;
-  
-  // Direct assignment without filtering
+
   filtered_torque = crank_torque_nm;
+  if (pedal_direction != 1 || (current_mode != MODE_STANDARD && current_mode != MODE_TURBO)) {
+    replay.reset();
+    return;
+  }
+
+  // The motor status check still requires a live ADC deviation for assist.
+  filtered_torque = replay.update(pos, last_pulse_time, millis(), crank_torque_nm);
 }

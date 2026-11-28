@@ -138,8 +138,6 @@ bool update_mode_indicator()
 
 void tailwind_setup()
 {
-  // Initialize assist profiles from configuration
-  initializeAssistProfiles();
   loadCustomAssistCurve();
 
   // Pin configurations

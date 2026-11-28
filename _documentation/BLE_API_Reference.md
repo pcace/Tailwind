@@ -43,7 +43,7 @@ Main service for all Tailwind telemetry data.
 ```json
 {
   "mode": 0,
-  "mode_name": "Urban",
+  "mode_name": "Standard",
   "motor_enabled": true,
   "timestamp": 123456789
 }
@@ -55,7 +55,7 @@ Service für Steuerung und Kontrolle des E-Bikes.
 
 | Characteristic | UUID | Type | Format | Beschreibung |
 |----------------|------|------|--------|-------------|
-| Mode Control | ...b001 | Write | UInt8 (1 byte) | `0` für Urban, `1` für Max, `2` für Aus |
+| Mode Control | ...b001 | Write | UInt8 (1 byte) | `0` für Standard, `1` für Turbo, `2` für Aus |
 | Mode List | ...b002 | Read/Notify | JSON String | Verfügbare Modi |
 | Command | ...b003 | Write | String | Text-Kommandos |
 
@@ -65,7 +65,7 @@ Service für Steuerung und Kontrolle des E-Bikes.
   "modes": [
     {
       "index": 0,
-      "name": "Urban",
+      "name": "Standard",
       "hasLight": false
     },
     {
@@ -82,7 +82,7 @@ Service für Steuerung und Kontrolle des E-Bikes.
 }
 ```
 
-Beim Einschalten ist Urban aktiv. Eine vollständige Rückwärtsumdrehung schaltet in der Reihenfolge Urban → Max → Aus → Urban weiter. Die GPIO4-LED blinkt zur Bestätigung entsprechend der Modus-ID einmal, zweimal oder dreimal. `hasLight` beschreibt den Zustand des GPIO2-Ausgangs im aktiven Modus.
+Beim Einschalten ist Standard aktiv. Eine vollständige Rückwärtsumdrehung schaltet in der Reihenfolge Standard → Turbo → Aus → Standard weiter. Die GPIO4-LED blinkt zur Bestätigung entsprechend der Modus-ID einmal, zweimal oder dreimal. `hasLight` beschreibt den Zustand des GPIO2-Ausgangs im aktiven Modus.
 
 `System Status` meldet den aktiven Modus, sobald der Sensor-Task die BLE-Anforderung übernommen hat.
 

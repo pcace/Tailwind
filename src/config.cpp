@@ -26,69 +26,24 @@ float SPEED_POINTS_KMH[NUM_SPEED_POINTS] = {0, 5, 10, 15, 20, 30, 40};
 // Profile order matches AssistMode and the web API mode IDs.
 AssistProfile AVAILABLE_PROFILES[] = {
 
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-    {"Urban 8 A",
-     "Urban with an 8 A launch limit",
-#else
-    {"Urban",
-     "City riding with steadier assist at speed",
-#endif
+    {"Standard",
+     "Proportional assistance with a configurable speed curve",
      false,
      {6, 4, 3, 3.5, 4.5, 6.5, 8.5}},
 
-#ifdef TAILWIND_URBAN_LAUNCH_TEST
-    {"Urban 15 A",
-     "Urban with a 15 A launch limit",
-     false,
-     {}}, // Both test modes use the Urban speed curve.
-#else
-    {"Max",
+    {"Turbo",
      "Full available assist after pedal detection",
      true,
-     {}}, // Max uses the power ceiling instead of a speed curve.
-#endif
+     {}}, // Turbo uses the power ceiling.
 
     {"Aus",
      "Motor assistance off",
      false,
      {}},
-
-    {"Custom",
-     "Adjustable speed-dependent assist",
-     false,
-     {}}, // Custom reads the saved curve at runtime.
 };
 
 // Calculate number of active profiles at compile time
 const int NUM_ACTIVE_PROFILES = sizeof(AVAILABLE_PROFILES) / sizeof(AVAILABLE_PROFILES[0]);
-
-// Legacy arrays for compatibility with existing code (dynamically sized)
-float ASSIST_PROFILES[10][NUM_SPEED_POINTS]; // Max 10 profiles (should be enough)
-bool LIGHT_MODES[10];
-
-// Function to initialize legacy arrays from active profiles
-void initializeAssistProfiles()
-{
-  // Clear all profiles first (use a reasonable maximum)
-  for (int i = 0; i < 10; i++)
-  {
-    LIGHT_MODES[i] = false;
-    for (int j = 0; j < NUM_SPEED_POINTS; j++)
-    {
-      ASSIST_PROFILES[i][j] = 0.0;
-    }
-  }
-
-  // Copy active profiles to legacy arrays
-  for (int i = 0; i < NUM_ACTIVE_PROFILES; i++)
-  {
-    LIGHT_MODES[i] = AVAILABLE_PROFILES[i].hasLight;
-    for (int j = 0; j < NUM_SPEED_POINTS; j++)
-    {
-      ASSIST_PROFILES[i][j] = AVAILABLE_PROFILES[i].profile[j];
-    }
-  }
-}
 
 // PAS sensor state variables
 int pos = 0;
@@ -130,7 +85,7 @@ float target_current_amps = 0.0;
 float actual_current_amps = 0.0;
 
 // System status
-int current_mode = MODE_URBAN;
+int current_mode = MODE_STANDARD;
 bool motor_enabled = false;
 bool lightOn = false;
 unsigned long last_pedal_activity = 0;
