@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <array>
+#include "motor_dispatch.h"
 
 // ESP32 FreeRTOS Headers - verwende die echten ESP32 FreeRTOS Typen
 #ifdef ESP32
@@ -129,6 +130,7 @@ struct SharedMotorCommand
   unsigned long timestamp;
   bool pedal_forward;
   bool pedal_released;
+  MotorDispatchLaunchSample launch;
 #ifdef TAILWIND_USB_LOGGING
   uint32_t trace_sensor_seq;
 #endif
@@ -320,7 +322,7 @@ void update_battery_led();
 void calculate_assist_power(float speed_kmh, bool speed_valid);
 
 // Motor control
-void update_motor_status(float speed_kmh, bool speed_valid);
+bool update_motor_status(float speed_kmh, bool speed_valid);
 
 // Mode management
 void update_mode_selection();

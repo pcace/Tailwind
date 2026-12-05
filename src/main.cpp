@@ -72,6 +72,8 @@ void sensorTask(void *pvParameters)
 
   TickType_t xLastWakeTime = xTaskGetTickCount();
   const TickType_t xFrequency = pdMS_TO_TICKS(10); // 100Hz update rate
+  uint32_t launch_continuity = 0;
+  int previous_mode = current_mode;
 
   Serial.println("Sensor Task started on Core 0");
 
@@ -104,6 +106,7 @@ void sensorTask(void *pvParameters)
 #endif
 
     // 1. Read PAS sensors (interrupt-based, very fast)
+    const uint32_t previous_pulse_ms = last_pulse_time;
     read_pas_sensors();
 
     // 2. Update cadence calculation
@@ -116,6 +119,7 @@ void sensorTask(void *pvParameters)
       update_mode_selection();
     }
     update_torque();
+    const uint32_t torque_sample_ms = millis();
 
     // 5. Get current speed from VESC data (thread-safe)
     float current_speed = 0.0;
@@ -135,9 +139,21 @@ void sensorTask(void *pvParameters)
     calculate_assist_power(current_speed, speed_valid);
 
     // 7. Motor status and safety checks
-    update_motor_status(current_speed, speed_valid);
-    const bool assist_enabled = motor_enabled && !firmwareUpdateInProgress();
+    const bool drive_allowed = update_motor_status(current_speed, speed_valid);
+    const bool ota_active = firmwareUpdateInProgress();
+    const bool assist_enabled = motor_enabled && !ota_active;
     const float commanded_current = assist_enabled ? target_current_amps : 0.0f;
+    const uint32_t pulse_ms = last_pulse_time;
+    const bool launch_allowed = drive_allowed && !ota_active && !debug_mode &&
+                                millis() - pulse_ms < LAUNCH_HOLD_PAS_MAX_AGE_MS &&
+                                current_speed < LAUNCH_HOLD_END_SPEED_KMH &&
+                                (current_mode == MODE_TURBO || dynamic_assist_factor > 0.0f);
+    // The mailbox skips sensor ticks. Carry interruptions forward to the UART task.
+    if (!launch_allowed || current_mode != previous_mode ||
+        pulse_ms - previous_pulse_ms >= LAUNCH_HOLD_PAS_MAX_AGE_MS) {
+      ++launch_continuity;
+    }
+    previous_mode = current_mode;
 
     // 8. Update shared sensor data (thread-safe)
     if (xSemaphoreTake(dataUpdateSemaphore, pdMS_TO_TICKS(10)) == pdTRUE)
@@ -170,6 +186,8 @@ void sensorTask(void *pvParameters)
       sharedMotorCommand.pedal_forward = pedal_direction > 0;
       sharedMotorCommand.pedal_released = pedal_direction < 0 ||
                                           millis() - last_pedal_activity >= PEDAL_TIMEOUT_MS;
+      sharedMotorCommand.launch = {torque_sample_ms, pulse_ms, launch_continuity,
+                                  launch_allowed, crank_torque_nm > 0.0f};
 #ifdef TAILWIND_USB_LOGGING
       sharedMotorCommand.trace_sensor_seq = sensor_seq;
       sensor_ms = sharedMotorCommand.timestamp;
@@ -239,9 +257,11 @@ void vescTask(void *pvParameters)
     }
     const uint32_t now = millis();
     const bool command_fresh = command.command_ready && now - command.timestamp <= 100u;
+    const bool ota_active = firmwareUpdateInProgress();
+    command.launch.allowed = command.launch.allowed && !ota_active;
     const float current = motor_dispatch.next(now, motorDispatchVescSample, command_fresh,
                                               command.pedal_forward, command.pedal_released,
-                                              firmwareUpdateInProgress() ? 0.0f : command.target_current);
+                                              ota_active ? 0.0f : command.target_current, command.launch);
 #ifdef TAILWIND_USB_LOGGING
     const int64_t write_start = esp_timer_get_time();
 #endif

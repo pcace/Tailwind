@@ -1,6 +1,6 @@
 #include "tailwind_controller.h"
 
-void update_motor_status(float speed_kmh, bool speed_valid) {
+bool update_motor_status(float speed_kmh, bool speed_valid) {
   const unsigned long now = millis();
 
   ++vescDelayBetween;
@@ -18,8 +18,9 @@ void update_motor_status(float speed_kmh, bool speed_valid) {
   const bool cadence_valid = current_cadence_rpm > 1.0f && current_cadence_rpm <= 250.0f;
   const bool mode_allows_assist = current_mode == MODE_STANDARD || current_mode == MODE_TURBO;
   const bool forward_pedaling = pedal_direction > 0;
-  motor_enabled = pas_active && torque_present && cadence_valid && mode_allows_assist &&
-                  forward_pedaling && speed_valid && target_current_amps > 0.0f;
+  const bool drive_allowed = pas_active && cadence_valid && mode_allows_assist &&
+                             forward_pedaling && speed_valid && speed_kmh <= 45.0f;
+  motor_enabled = drive_allowed && torque_present && target_current_amps > 0.0f;
 
 #ifndef TAILWIND_USB_LOGGING
   static unsigned long last_motor_debug = 0;
@@ -40,10 +41,10 @@ void update_motor_status(float speed_kmh, bool speed_valid) {
 #endif
 
   if (speed_kmh > 45.0f) {
-    motor_enabled = false;
     target_current_amps = 0.0f;
 #ifndef TAILWIND_USB_LOGGING
     Serial.println("EMERGENCY: Speed limit exceeded - motor disabled!");
 #endif
   }
+  return drive_allowed;
 }

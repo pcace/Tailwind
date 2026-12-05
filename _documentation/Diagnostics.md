@@ -42,7 +42,7 @@ The [converter](../tools/usb_log_to_csv.py) writes four CSV files and reports mi
 | Stream | Nominal rate | Fields to compare |
 | --- | ---: | --- |
 | Sensor | 100 Hz | `torque_adc`, `torque_zero_adc`, measured left `torque_nm`, effective `filtered_torque_nm`, PAS position and direction, and the gated current request |
-| Command | 20 Hz | `current_a` is the UART command after the dispatch ramp. Match `sensor_seq` to sensor `seq` within one boot. |
+| Command | 20 Hz | `current_a` is the UART command after applying the launch hold and dispatch ramp. Match `sensor_seq` to sensor `seq` within one boot. |
 | VESC | 10 Hz | Measured motor phase current, battery current, eRPM, duty, voltage, energy, and faults |
 | Boot | Every few seconds | Boot ID and reset reason |
 

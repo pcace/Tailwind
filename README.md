@@ -37,6 +37,8 @@ Standard is active when the controller starts. One full backward crank revolutio
 
 The two assisting modes blend from their launch settings into rolling assistance between 2 and 8 km/h. The ESP limits the motor-current command to 15 A. The VESC applies its own limits.
 
+After a live torque measurement produces a current command, the ESP can carry up to 3 A of that command through a short gap in pedal torque. The hold fades within 300 ms and tapers from 3 to 8 km/h using VESC-reported speed. It requires fresh forward PAS and expires after 100 ms without a forward edge.
+
 The [torque sensor](<./_documentation/TorqueSensor/Torque Sensor.md>) reads load at the left crank. Standard and Turbo validate new measurements against the ADC threshold and can use a valid sample for assistance 16 forward PAS steps later, half a crank revolution. Reverse pedaling, a pause, or a break in the step sequence clears the history.
 
 The dashboard stores rides in the browser and exports CSV. The Custom curve and its selection are saved on the ESP32.

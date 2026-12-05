@@ -1,5 +1,6 @@
 #include <unity.h>
 #include "test_mocks.h"
+#include "motor_dispatch.h"
 #include "torque_replay.h"
 
 // =============================================================================
@@ -555,6 +556,94 @@ void test_torque_replay_discards_interrupted_history(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, replay.update(16, 580, 580, 0.0f));
 }
 
+void test_launch_hold_needs_a_sent_current_under_live_torque(void) {
+    MotorDispatch dispatch;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(1000, {1000, 0.0f, true, false}, true, true, false, 8.0f,
+                                               {1000, 1000, 1, true, true}));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(1050, {1050, 0.0f, true, false}, true, true, false, 0.0f,
+                                               {1050, 1050, 1, true, false}));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, dispatch.next(1100, {1100, 0.0f, true, false}, true, true, false, 8.0f,
+                                               {1100, 1100, 1, true, true}));
+    const float held = dispatch.next(1150, {1150, 0.0f, true, false}, true, true, false, 0.0f,
+                                     {1150, 1150, 1, true, false});
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.925926f, held);
+}
+
+static MotorDispatch launch_hold_after_load() {
+    MotorDispatch dispatch;
+    for (uint32_t now = 2000; now <= 2200; now += 50) {
+        dispatch.next(now, {now, 3.0f, true, false}, true, true, false, 8.0f,
+                      {now, now, 1, true, true});
+    }
+    return dispatch;
+}
+
+void test_launch_hold_caps_and_fades_with_time_and_speed(void) {
+    auto low_speed = launch_hold_after_load();
+    auto faster = low_speed;
+    const MotorDispatchLaunchSample neutral{2350, 2350, 1, true, false};
+    TEST_ASSERT_EQUAL_FLOAT(1.5f, low_speed.next(2350, {2350, 3.0f, true, false}, true, true, false, 0.0f, neutral));
+    TEST_ASSERT_EQUAL_FLOAT(0.75f, faster.next(2350, {2350, 5.5f, true, false}, true, true, false, 0.0f, neutral));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, low_speed.next(2400, {2400, 8.0f, true, false}, true, true, false, 0.0f,
+                                                {2400, 2400, 1, true, false}));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, low_speed.next(2450, {2450, 2.0f, true, false}, true, true, false, 0.0f,
+                                                {2450, 2450, 1, true, false}));
+}
+
+void test_launch_hold_expires_from_measurement_and_replay_cannot_renew_it(void) {
+    auto dispatch = launch_hold_after_load();
+    // This later live command carries a measurement captured ten milliseconds before dispatch.
+    TEST_ASSERT_EQUAL_FLOAT(5.0f, dispatch.next(2250, {2250, 3.0f, true, false}, true, true, false, 8.0f,
+                                               {2240, 2240, 1, true, true}));
+    TEST_ASSERT_EQUAL_FLOAT(6.0f, dispatch.next(2300, {2300, 3.0f, true, false}, true, true, false, 6.0f,
+                                               {2300, 2300, 1, true, false}));
+    TEST_ASSERT_TRUE(dispatch.next(2539, {2539, 3.0f, true, false}, true, true, false, 0.0f,
+                                   {2539, 2539, 1, true, false}) > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2540, {2540, 3.0f, true, false}, true, true, false, 0.0f,
+                                               {2539, 2539, 1, true, false}));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, dispatch.next(2590, {2590, 3.0f, true, false}, true, true, false, 6.0f,
+                                               {2590, 2590, 1, true, false}));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2640, {2640, 3.0f, true, false}, true, true, false, 0.0f,
+                                               {2640, 2640, 1, true, false}));
+}
+
+void test_launch_hold_clears_on_safety_interruptions(void) {
+    struct Interruption {
+        MotorDispatchVescSample vesc;
+        MotorDispatchLaunchSample launch;
+        bool command_fresh;
+        bool forward;
+    };
+    const Interruption cases[] = {
+        {{2300, 2.0f, true, false}, {2290, 2200, 1, true, false}, true, true},  // PAS age reaches 100 ms before UART dispatch
+        {{2300, 2.0f, true, false}, {2300, 2300, 2, true, false}, true, true},  // Sensor saw a break between UART commands
+        {{2300, 2.0f, true, false}, {2300, 2300, 1, false, false}, true, true}, // Aus, OTA, or a zero Custom gain
+        {{2300, 2.0f, true, false}, {2300, 2300, 1, true, false}, true, false}, // Reverse pedaling
+        {{2300, 2.0f, false, false}, {2300, 2300, 1, true, false}, true, true}, // Invalid VESC telemetry
+        {{2049, 2.0f, true, false}, {2300, 2300, 1, true, false}, true, true},  // Stale VESC telemetry
+        {{2300, 2.0f, true, true}, {2300, 2300, 1, true, false}, true, true},   // VESC fault
+        {{2300, 2.0f, true, false}, {2300, 2300, 1, true, false}, false, true}, // Stale mailbox
+    };
+    for (const auto &interruption : cases) {
+        auto dispatch = launch_hold_after_load();
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2300, interruption.vesc, interruption.command_fresh,
+                                                   interruption.forward, false, 0.0f, interruption.launch));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2350, {2350, 2.0f, true, false}, true, true, false, 0.0f,
+                                                   {2350, 2350, interruption.launch.continuity, true, false}));
+    }
+}
+
+void test_launch_hold_timeout_cannot_release_a_vesc_fault(void) {
+    auto dispatch = launch_hold_after_load();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2300, {2300, 2.0f, true, true}, true, true, false, 8.0f,
+                                               {2300, 2300, 1, true, true}));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2400, {2400, 2.0f, true, false}, true, true, false, 8.0f,
+                                               {2400, 2300, 1, false, true}));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dispatch.next(2450, {2450, 2.0f, true, false}, true, false, true, 0.0f, {}));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, dispatch.next(2500, {2500, 2.0f, true, false}, true, true, false, 8.0f,
+                                               {2500, 2500, 2, true, true}));
+}
+
 int main(void) {
     UNITY_BEGIN();
     
@@ -580,6 +669,11 @@ int main(void) {
     RUN_TEST(test_motor_deactivation_pas_timeout);
     RUN_TEST(test_motor_deactivation_reverse_pedaling);
     RUN_TEST(test_emergency_speed_cutoff);
+    RUN_TEST(test_launch_hold_needs_a_sent_current_under_live_torque);
+    RUN_TEST(test_launch_hold_caps_and_fades_with_time_and_speed);
+    RUN_TEST(test_launch_hold_expires_from_measurement_and_replay_cannot_renew_it);
+    RUN_TEST(test_launch_hold_clears_on_safety_interruptions);
+    RUN_TEST(test_launch_hold_timeout_cannot_release_a_vesc_fault);
     
     // Battery Monitoring Tests
     RUN_TEST(test_normal_battery_status);
