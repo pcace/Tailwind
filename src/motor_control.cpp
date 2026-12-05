@@ -11,8 +11,10 @@ void update_motor_status(float speed_kmh, bool speed_valid) {
   }
 
   const bool pas_active = now - last_pedal_activity < PEDAL_TIMEOUT_MS;
-  const bool torque_present = abs(raw_torque_value - torque_standstill_calibrated) >= TORQUE_THRESHOLD &&
-                              filtered_torque > 0.1f;
+  // update_torque() supplies either a thresholded live measurement or valid half-turn history.
+  const bool torque_present = filtered_torque > 0.1f &&
+                              (!(debug_mode && debug_simulate_torque) ||
+                               abs(raw_torque_value - torque_standstill_calibrated) >= TORQUE_THRESHOLD);
   const bool cadence_valid = current_cadence_rpm > 1.0f && current_cadence_rpm <= 250.0f;
   const bool mode_allows_assist = current_mode == MODE_STANDARD || current_mode == MODE_TURBO;
   const bool forward_pedaling = pedal_direction > 0;

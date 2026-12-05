@@ -122,6 +122,5 @@ void update_torque() {
     return;
   }
 
-  // The motor status check still requires a live ADC deviation for assist.
   filtered_torque = replay.update(pos, last_pulse_time, millis(), crank_torque_nm);
 }
